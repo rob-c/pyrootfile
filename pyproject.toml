@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyrootfile"
+version = "1.0.0"
+description = "Pure-Python classic CERN ROOT binary container, compression codec, and TStreamerInfo toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "Robert Currie", email = "robert.andrew.currie@gmail.com" }]
+keywords = ["root", "cern", "hep", "binary-format", "streamer", "compression", "numpy"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["numpy>=1.22"]
+
+[project.optional-dependencies]
+lz4 = ["lz4>=4", "xxhash>=3"]
+zstd = ["zstandard>=0.21"]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/rob-c/pyrootfile"
+Repository = "https://github.com/rob-c/pyrootfile"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pyrootfile = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
+ignore = ["E741", "RUF022", "RUF023"]

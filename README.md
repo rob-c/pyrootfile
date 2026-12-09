@@ -1,0 +1,21 @@
+# pyrootfile
+
+Pure-Python classic CERN ROOT binary file container, block compression codec, and `TStreamerInfo` schema toolkit—with NumPy as the only hard dependency (no CERN ROOT or XRootD required for local files).
+
+## Features
+
+- **Container & key reader (`pyrootfile.container`)**: Open 32-bit and 64-bit `.root` files via `pyrootfile.open_file(path)`, walk `TDirectory` trees, inspect `TKey` metadata, and read decompressed record payloads.
+- **ROOT block compression (`pyrootfile.compression`)**: Pure-Python & accelerated framing for ZLIB, LZMA, LZ4, and ZSTD ROOT compression blocks (`compress`, `decompress`, `CODES`, `LEVELS`).
+- **Big-endian ROOT stream cursor (`pyrootfile.buffer`)**: Versioned byte-count headers, object maps (`MAP_OFFSET`, `NEW_CLASS_TAG`), `TString`, `TObject`, `TDatime`, and vectorised array extraction (`gather`, `numbers`).
+- **C++ typename & streamer-info engine (`pyrootfile.streamers`, `pyrootfile.cxx`, `pyrootfile.winfo`, `pyrootfile.wclasses`, `pyrootfile.wdeclared`)**: Read and reconcile a file's `TStreamerInfo` layouts, compute ROOT class checksums, and look up or synthesize ROOT 6.40 streamer schemas.
+
+## Quick start
+
+```python
+import pyrootfile
+
+with pyrootfile.open_file("data.root") as f:
+    print(f.version, f.keys(), f.classnames())
+    raw_bytes = f.raw(f.keys()[0])
+    streamers = f.streamers()
+```

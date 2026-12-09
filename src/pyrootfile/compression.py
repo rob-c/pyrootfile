@@ -29,13 +29,6 @@ import zlib
 from collections.abc import Callable
 from typing import Any
 
-#: The reading half lives beneath this library, so a standalone RNTuple reader
-#: undoes the same blocks; this is the door to it.
-from pyntuple.compress import _lz4 as _lz4
-from pyntuple.compress import decompress
-
-#: ``lzma`` is imported where a block needs it: it compiles 66 ms of tables, and most files
-#: are zlib or zstd.
 from . import errors as _errors
 
 __all__ = ["decompress", "compress", "algorithm", "spelled", "CODES", "old_block"]
@@ -137,9 +130,11 @@ except ImportError:  # pragma: no cover - before 3.14, where zstandard fills in
 
 
 try:  # pragma: no cover - depends on the optional lz4 extra
+    from lz4.block import LZ4BlockError as LZ4BlockError
     from lz4.block import compress as _lz4_fast_pack
+    from lz4.block import decompress as _lz4_fast
 except ImportError:  # pragma: no cover - the Python codec below fills in
-    _lz4_fast_pack = None
+    _lz4_fast_pack = _lz4_fast = LZ4BlockError = None
 
 #: XXH64 in C, when the ``xxhash`` package is there to provide it.
 _xxh64_fast: Callable[[bytes], int] | None
@@ -379,6 +374,133 @@ def compress(data: bytes, algorithm: str = "zlib", level: int | None = None) -> 
         out += len(packed).to_bytes(3, "little")
         out += len(chunk).to_bytes(3, "little")
         out += packed
+    return bytes(out)
+
+
+def _lz4(src: bytes, size: int) -> bytes:
+    """One LZ4 block, in Python.
+
+    The format is a loop of tokens: a length of bytes to copy out verbatim,
+    then a distance back into what has already been written and a length to
+    repeat from there. The repeat is allowed to overlap what it is producing,
+    which is how LZ4 spells a run, so that case copies byte by byte.
+    """
+    out = bytearray()
+    pos, end = 0, len(src)
+    try:
+        while pos < end:
+            token = src[pos]
+            pos += 1
+            literals, pos = _lz4_length(src, pos, token >> 4)
+            out += src[pos : pos + literals]
+            pos += literals
+            if pos >= end:
+                break
+            offset = src[pos] | (src[pos + 1] << 8)
+            pos += 2
+            match, pos = _lz4_length(src, pos, token & 0xF, base=4)
+            _lz4_match(out, offset, match)
+    except IndexError:
+        raise _errors.format_error("an LZ4 block ends in the middle of a sequence") from None
+    if len(out) != size:
+        raise _errors.format_error(
+            f"an LZ4 block gave {len(out)} bytes where {size} were promised"
+        )
+    return bytes(out)
+
+
+def _lz4_length(src: bytes, pos: int, nibble: int, *, base: int = 0) -> tuple[int, int]:
+    length = nibble + base
+    if nibble != 15:
+        return length, pos
+    while (more := src[pos]) == 255:
+        length += 255
+        pos += 1
+    return length + more, pos + 1
+
+
+def _lz4_match(out: bytearray, offset: int, length: int) -> None:
+    start = len(out) - offset
+    if start < 0:
+        raise _errors.format_error(f"an LZ4 match points {-start} bytes before the block")
+    if offset >= length:
+        out += out[start : start + length]
+        return
+    for index in range(start, start + length):
+        out.append(out[index])
+
+
+def _unpack_lz4(block: bytes, size: int) -> bytes:
+    """One ROOT LZ4 block, checksum first, back to the ``size`` bytes it holds."""
+    body = block[8:]
+    if _xxh64_fast is not None and _xxh64_fast(body) != int.from_bytes(block[:8], "big"):
+        raise _errors.format_error(
+            "an LZ4 block does not match the checksum stored in front of it, "
+            "so the file is damaged there"
+        )
+    if _lz4_fast is None:
+        return _lz4(body, size)
+    try:
+        out = bytes(_lz4_fast(body, uncompressed_size=size))
+    except LZ4BlockError as exc:
+        raise _errors.format_error(f"an LZ4 block would not decode: {exc}") from None
+    if len(out) != size:
+        raise _errors.format_error(f"an LZ4 block gave {len(out)} bytes where {size} were promised")
+    return out
+
+
+def _old(block: bytes, size: int) -> bytes:
+    """One pre-2005 ROOT block, which is deflate with nothing wrapped round it."""
+    try:
+        out = zlib.decompress(block, -zlib.MAX_WBITS)
+    except zlib.error as exc:
+        raise _errors.format_error(f"a pre-2005 block would not inflate: {exc}") from None
+    if len(out) != size:
+        raise _errors.format_error(
+            f"a pre-2005 block gave {len(out)} bytes where {size} were promised"
+        )
+    return out
+
+
+def decompress(data: bytes, size: int) -> bytes:
+    """The ``size`` bytes that ``data``'s blocks were made from."""
+    out = bytearray()
+    pos = 0
+    while len(out) < size:
+        if pos + HEADER > len(data):
+            raise _errors.format_error(
+                f"the compressed object ran out after {len(out)} of {size} bytes"
+            )
+        tag = data[pos : pos + 2]
+        packed = int.from_bytes(data[pos + 3 : pos + 6], "little")
+        unpacked = int.from_bytes(data[pos + 6 : pos + 9], "little")
+        block = data[pos + HEADER : pos + HEADER + packed]
+        if len(block) != packed:
+            raise _errors.format_error(
+                f"a block says it is {packed} bytes and only {len(block)} are here"
+            )
+        pos += HEADER + packed
+
+        if tag == b"ZL":
+            out += zlib.decompress(block)
+        elif tag == b"CS":
+            out += _old(block, unpacked)
+        elif tag == b"XZ":
+            out += _lzma().decompress(block)
+        elif tag == b"L4":
+            out += _unpack_lz4(block, unpacked)
+        elif tag == b"ZS":
+            out += _zstd(block, unpacked)
+        else:
+            raise _errors.unsupported_error(
+                f"this file is compressed with {algorithm(tag)}, which this reader does not "
+                f"undo; rewrite it with hadd, which will give you one of zlib, lzma, lz4 "
+                f"and zstd, and all four are read here"
+            )
+    if len(out) != size:
+        raise _errors.format_error(
+            f"decompressing gave {len(out)} bytes where {size} were promised"
+        )
     return bytes(out)
 
 

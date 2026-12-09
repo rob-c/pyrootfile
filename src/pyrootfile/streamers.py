@@ -14,14 +14,20 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from .buffer import Buffer
 
-if TYPE_CHECKING:
-    from .container import LocalSource as Source
 
-__all__ = ["Member", "read_layouts", "read_streamers", "reconcile"]
+class Source(Protocol):
+    """Any seekable byte source carrying ``info = (seek, nbytes)`` for ``TStreamerInfo``."""
+
+    info: tuple[int, int]
+
+    def read(self, offset: int, size: int) -> bytes: ...
+
+
+__all__ = ["Member", "Source", "read_layouts", "read_streamers", "reconcile"]
 
 #: Enough of the record at ``fSeekInfo`` to read its key.
 KEY_WINDOW = 512

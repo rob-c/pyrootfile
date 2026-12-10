@@ -26,6 +26,12 @@ from pyrootfile import (
 
 FIXTURE = pathlib.Path(__file__).parent / "data" / "graphs.root"
 
+#: A foam ROOT 6.40.04 wrote from the ``foam_donor.C`` beside it.
+FOAM = pathlib.Path(__file__).parent / "data" / "foam-6.40.root"
+
+#: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
+VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
+
 
 def test_open_real_root_file_reads_keys_payloads_and_streamers() -> None:
     with open_file(FIXTURE) as root_file:
@@ -82,3 +88,30 @@ def test_invalid_file_and_error_type_seam(tmp_path: pathlib.Path) -> None:
     finally:
         use_error_types(format_error_type=FormatError)
     assert pyrootfile.MAGIC == b"root"
+
+
+def test_foam_layouts_are_the_ones_root_wrote_in_the_donor_file() -> None:
+    """The element class, the room and the counter ROOT describes each member with are what a
+    file written from ``INFOS`` repeats: ROOT stops reading a class at the first element it
+    cannot build, which a ``vector`` member called anything but a ``TStreamerSTL`` is."""
+    with open_file(FOAM) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TFoam", "TFoamCell", "TFoamMaxwt"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+    described = {element[1]: element for element in INFOS["TFoam"][2]}
+    assert described["fCellsAct"][0] == "TStreamerSTL"
+    assert (described["fCellsAct"][3], described["fCellsAct"][9]) == (500, (1, 4))
+    assert described["fCells"][9] == (2, "fNCells", "TFoam")
+    assert described["fPrimAcu"][9] == (2, "fNoAct", "TFoam")
+
+
+def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
+    """``TVectorT<double>`` streams itself by hand and writes its class buffer, so a writer
+    needs the layout ROOT describes it with: its rows, their lower bound and a counted array."""
+    with open_file(VECTOR) as root_file:
+        assert root_file.classnames()["v"] == "TVectorT<double>"
+        assert root_file.layouts()["TVectorT<double>"] == [INFOS["TVectorT<double>"]]
+    name = "TVectorT<double>"
+    assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+    assert INFOS[name][2][-1][9] == (4, "fNrows", name)

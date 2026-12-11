@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrootfile"
-version = "1.0.3"
-description = "Pure-Python classic CERN ROOT binary container, compression codec, and TStreamerInfo toolkit"
+version = "2.0.0"
+description = "Pure-Python CERN ROOT binary container, TStreamerInfo, and ROOT 7 RNTuple read/write toolkit"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }

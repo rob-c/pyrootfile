@@ -7,6 +7,7 @@ with NumPy as the only hard dependency (no CERN ROOT or XRootD required for loca
 
 from __future__ import annotations
 
+from . import rntuple
 from .buffer import (
     BYTE_COUNT_MASK,
     CLASS_MASK,
@@ -28,6 +29,7 @@ from .errors import (
     UnsupportedFeatureError,
     use_error_types,
 )
+from .jagged import Jagged, concatenate, convert_with, scattered, take
 from .known import KNOWN, STREAMS_ITSELF
 from .rootarrays import ARRAYS
 from .streamers import Described, Member, read_infos, read_layouts, read_streamers, reconcile
@@ -59,6 +61,7 @@ __all__ = [
     "Directory",
     "Element",
     "FormatError",
+    "Jagged",
     "Key",
     "Layout",
     "LocalSource",
@@ -87,7 +90,12 @@ __all__ = [
     "read_keys",
     "read_layouts",
     "read_streamers",
+    "concatenate",
+    "convert_with",
     "reconcile",
+    "rntuple",
+    "scattered",
+    "take",
     "spelled",
     "use_error_types",
 ]

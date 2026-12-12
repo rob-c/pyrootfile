@@ -29,6 +29,9 @@ FIXTURE = pathlib.Path(__file__).parent / "data" / "graphs.root"
 #: A foam ROOT 6.40.04 wrote from the ``foam_donor.C`` beside it.
 FOAM = pathlib.Path(__file__).parent / "data" / "foam-6.40.root"
 
+#: Two binning schemes ROOT 6.40.04, configured with ``unfold``, wrote from ``unfold_donor.C``.
+UNFOLD = pathlib.Path(__file__).parent / "data" / "unfold-6.40.root"
+
 #: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
 VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
 
@@ -115,3 +118,13 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
     name = "TVectorT<double>"
     assert checksum(name, INFOS[name][2]) == INFOS[name][0]
     assert INFOS[name][2][-1][9] == (4, "fNrows", name)
+
+
+def test_binning_scheme_layouts_are_the_ones_root_wrote_in_the_donor_file() -> None:
+    """Every node of a scheme points to its neighbours as well as to what it holds, and the
+    class a document describes adds nothing to it but its name."""
+    with open_file(UNFOLD) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TUnfoldBinning", "TUnfoldBinningXML"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]

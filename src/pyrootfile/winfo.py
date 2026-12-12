@@ -10501,6 +10501,54 @@ INFOS.update(
     }
 )
 
+def _pointer(name: str, typename: str) -> Element:
+    """A member that is a pointer to an object, streamed with its class."""
+    return ("TStreamerObjectPointer", name, "", 64, 8, 0, 0, (0, 0, 0, 0, 0), f"{typename}*", ())
+
+
+def _counter(name: str) -> Element:
+    """A member that is one ``int``."""
+    return ("TStreamerBasicType", name, "", 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ())
+
+
+#: A binning scheme, harvested from ``tests/data/unfold-6.40.root``, which ROOT 6.40.04 - one
+#: configured with ``unfold`` - wrote from the ``unfold_donor.C`` beside it: each node points to
+#: those around it, and to its axes, their names and the function that weights its bins.
+INFOS.update(
+    {
+        "TUnfoldBinning": (
+            613892884,
+            17,
+            (
+                ("TStreamerBase", "TNamed", "The basis for a named object (name, title)",
+                 67, 0, 0, 0, (0, -541636036, 0, 0, 0), "BASE", (1,)),
+                _pointer("parentNode", "TUnfoldBinning"),
+                _pointer("childNode", "TUnfoldBinning"),
+                _pointer("nextNode", "TUnfoldBinning"),
+                _pointer("prevNode", "TUnfoldBinning"),
+                _pointer("fAxisList", "TObjArray"),
+                _pointer("fAxisLabelList", "TObjArray"),
+                _counter("fHasUnderflow"),
+                _counter("fHasOverflow"),
+                _counter("fDistributionSize"),
+                _counter("fFirstBin"),
+                _counter("fLastBin"),
+                _pointer("fBinFactorFunction", "TObject"),
+                ("TStreamerBasicType", "fBinFactorConstant", "", 8, 8, 0, 0,
+                 (0, 0, 0, 0, 0), "double", ()),
+            ),
+        ),
+        "TUnfoldBinningXML": (
+            3791921801,
+            17,
+            (
+                ("TStreamerBase", "TUnfoldBinning", "Complex binning schemes for TUnfoldDensity",
+                 0, 0, 0, 0, (0, 613892884, 0, 0, 0), "BASE", (17,)),
+            ),
+        ),
+    }
+)
+
 #: The streamer rules ROOT 6.40.04 keeps for the classes a file describes, by class - what a
 #: file's ``listOfRules`` holds, and what reading an older version of that class goes by.
 #: Harvested from the ``listOfRules`` list of a tree the oracle wrote, whose two rules are

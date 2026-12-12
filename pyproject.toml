@@ -24,7 +24,7 @@ dependencies = ["numpy>=1.22"]
 [project.optional-dependencies]
 lz4 = ["lz4>=4", "xxhash>=3"]
 zstd = ["zstandard>=0.21"]
-test = ["pytest>=7"]
+test = ["pytest>=7", "pandas>=1.5", "awkward>=2", "pyarrow>=14", "polars>=1", "lz4>=4", "xxhash>=3", "zstandard>=0.21"]
 
 [project.urls]
 Homepage = "https://github.com/rob-c/pyrootfile"

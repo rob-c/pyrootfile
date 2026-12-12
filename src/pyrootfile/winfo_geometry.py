@@ -1,8 +1,9 @@
 """What the classes of ROOT's two geometry packages look like, harvested rather than typed.
 
 The old package's - a ``TGeometry``, its nodes, rotation matrices and shapes - were read out of
-``tests/data/drawn-6.40.root``, and those of the ``TGeo`` classes out of ``geometry-6.40.root``
-and ``optical-6.40.root``, all written by ROOT 6.40.04 with the macros beside them.
+``tests/data/drawn-6.40.root``, and those of the ``TGeo`` classes out of ``geometry-6.40.root``,
+``optical-6.40.root`` and ``isotope-6.40.root``, all written by ROOT 6.40.04 with the
+macros beside them.
 
 A ``TMaterial`` and a ``TMixture`` of the old package stream themselves by hand, and a file of
 ROOT's describes neither, so neither is here.
@@ -895,6 +896,22 @@ GEOMETRY_INFOS: dict[str, Any] = {
          61, 104, 0, 0, (0, 0, 0, 0, 0), 'TList', ()),
         ('TStreamerObject', 'fConstProperties', 'user-defined constant properties',
          61, 104, 0, 0, (0, 0, 0, 0, 0), 'TList', ()),
+    )),
+    "pair<string,double>": (4204013746, 1, (
+        ('TStreamerSTLstring', 'first', '',
+         500, 24, 0, 0, (0, 0, 0, 0, 0), 'string', (365, 365)),
+        ('TStreamerBasicType', 'second', '',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+    )),
+    "TGeoIsotope": (4290963367, 1, (
+        ('TStreamerBase', 'TNamed', 'The basis for a named object (name, title)',
+         67, 0, 0, 0, (0, -541636036, 0, 0, 0), 'BASE', (1,)),
+        ('TStreamerBasicType', 'fZ', 'atomic number',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fN', 'number of nucleons',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fA', 'atomic mass (g/mole)',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
     )),
     "TGeoElement": (1931816381, 3, (
         ('TStreamerBase', 'TNamed', 'The basis for a named object (name, title)',

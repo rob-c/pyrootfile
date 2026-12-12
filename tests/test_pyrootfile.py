@@ -127,6 +127,7 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
         ("drawn-6.40.root", {**DRAWN_INFOS, **GEOMETRY_INFOS}, 29),
         ("geometry-6.40.root", GEOMETRY_INFOS, 50),
         ("optical-6.40.root", GEOMETRY_INFOS, 20),
+        ("isotope-6.40.root", GEOMETRY_INFOS, 5),
     ],
 )
 def test_the_drawing_and_geometry_layouts_are_the_ones_root_wrote(

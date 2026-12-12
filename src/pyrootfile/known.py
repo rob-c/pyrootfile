@@ -19,6 +19,8 @@ from .buffer import Buffer
 __all__ = [
     "KNOWN",
     "STREAMS_ITSELF",
+    "read_material",
+    "read_mixture",
     "read_recorder",
     "read_tobject",
     "read_tprocessid",
@@ -110,14 +112,57 @@ def read_trefarray(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
     return read
 
 
+def _material(buf: Buffer) -> dict[str, Any]:
+    """``TMaterial::Streamer``: its name, number, ``A``, ``Z`` and density, and - since version
+    3, after them, where its description has it before - how it is filled and its lengths."""
+    version, end = buf.header()
+    _version, named = buf.header()
+    unique, bits = buf.tobject()
+    row: dict[str, Any] = {"TNamed": {"fName": buf.string(), "fTitle": buf.string(),
+                                      "fUniqueID": unique, "fBits": bits}}  # fmt: skip
+    buf.resume(named)
+    row["fNumber"] = buf.i32()
+    row |= {name: buf.f32() for name in ("fA", "fZ", "fDensity")}
+    if version > 2:
+        _version, filled = buf.header()
+        row["TAttFill"] = {"fFillColor": buf.i16(), "fFillStyle": buf.i16()}
+        buf.resume(filled)
+        row |= {name: buf.f32() for name in ("fRadLength", "fInterLength")}
+    buf.resume(end)
+    return row
+
+
+def read_material(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
+    """How a ``TMaterial`` of the first geometry package reads, in the order ROOT's own
+    streamer writes it, which is not the order of its members."""
+    return _material
+
+
+def read_mixture(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
+    """How a ``TMixture`` reads: its ``TMaterial``, how many elements it is of - fewer than
+    none where they were given by atoms - and their ``A``, ``Z`` and weights, each an array
+    that says how long it is."""
+
+    def read(buf: Buffer) -> dict[str, Any]:
+        _version, end = buf.header()
+        row = {"TMaterial": _material(buf), "fNmixt": buf.i32()}
+        row |= {name: buf.run(buf.i32(), "float32") for name in ("fAmixt", "fZmixt", "fWmixt")}
+        buf.resume(end)
+        return row
+
+    return read
+
+
 #: Classes read here even when the file describes them: ``TObject::Streamer`` writes, for an
-#: object a ``TRef`` may point at, two bytes its description does not mention, and
+#: object a ``TRef`` may point at, two bytes its description does not mention,
 #: ``TRefArray::Streamer`` writes its identifiers by hand, not as the ``fUIDs[fSize]`` its
-#: description says.
-STREAMS_ITSELF = frozenset({"TObject", "TRefArray"})
+#: description says, and a material's members are written in an order of their own.
+STREAMS_ITSELF = frozenset({"TObject", "TRefArray", "TMaterial", "TMixture"})
 
 #: The classes this module reads, against how each is read.
 KNOWN: dict[str, Callable[[Any], Callable[[Buffer], Any]]] = {
+    "TMaterial": read_material,
+    "TMixture": read_mixture,
     "TRecorder": read_recorder,
     "TObject": read_tobject,
     "TProcessID": read_tprocessid,

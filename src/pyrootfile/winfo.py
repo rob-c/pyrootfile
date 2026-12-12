@@ -25,8 +25,8 @@ donors: ``TF1``, ``TFormula`` and ``TF1Parameters`` from ``tgme.root`` - whose
 ``TMultiGraph`` ROOT fitted with a ``pol1`` - and ``TF1AbsComposition``,
 which ``tgme.root`` never needed, from ``tformula.root``, which ROOT 6.24
 wrote as well. That ``TFormula`` is version 13, the last without
-``fNumber``; ROOT 6.34 reads it. ``TF2`` and ``TF3`` have no donor here at
-all, so they are read - a file describes them - but not written.
+``fNumber``; ROOT 6.34 reads it. ``TF2`` and ``TF3`` are 6.40's, from
+``functions-6.40.root``.
 
 ``TObjString``, a ``TObject`` and the ``TString`` it wraps, comes from
 ``streamers.root``, the same at every vintage.
@@ -10506,9 +10506,19 @@ def _pointer(name: str, typename: str) -> Element:
     return ("TStreamerObjectPointer", name, "", 64, 8, 0, 0, (0, 0, 0, 0, 0), f"{typename}*", ())
 
 
-def _counter(name: str) -> Element:
+def _counter(name: str, title: str = "") -> Element:
     """A member that is one ``int``."""
-    return ("TStreamerBasicType", name, "", 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ())
+    return ("TStreamerBasicType", name, title, 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ())
+
+
+def _double(name: str, title: str = "") -> Element:
+    """A member that is one ``double``."""
+    return ("TStreamerBasicType", name, title, 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ())
+
+
+def _derived(name: str, title: str, checksum: int, version: int) -> Element:
+    """The base class, whose checksum and version the description keeps."""
+    return ("TStreamerBase", name, title, 0, 0, 0, 0, (0, checksum, 0, 0, 0), "BASE", (version,))
 
 
 #: A binning scheme, harvested from ``tests/data/unfold-6.40.root``, which ROOT 6.40.04 - one
@@ -10534,16 +10544,50 @@ INFOS.update(
                 _counter("fFirstBin"),
                 _counter("fLastBin"),
                 _pointer("fBinFactorFunction", "TObject"),
-                ("TStreamerBasicType", "fBinFactorConstant", "", 8, 8, 0, 0,
-                 (0, 0, 0, 0, 0), "double", ()),
+                _double("fBinFactorConstant"),
             ),
         ),
         "TUnfoldBinningXML": (
             3791921801,
             17,
             (
-                ("TStreamerBase", "TUnfoldBinning", "Complex binning schemes for TUnfoldDensity",
-                 0, 0, 0, 0, (0, 613892884, 0, 0, 0), "BASE", (17,)),
+                _derived(
+                    "TUnfoldBinning", "Complex binning schemes for TUnfoldDensity", 613892884, 17
+                ),
+            ),
+        ),
+    }
+)
+
+#: A function of two variables and one of three, harvested from
+#: ``tests/data/functions-6.40.root``, which ROOT 6.40.04 wrote from the ``functions_donor.C``
+#: beside it: each adds its own axis to the function of one variable fewer it is built on.
+INFOS.update(
+    {
+        "TF2": (
+            3115609752,
+            4,
+            (
+                _derived("TF1", "The Parametric 1-D function", 1914961880, 12),
+                _double("fYmin", "Lower bound for the range in y"),
+                _double("fYmax", "Upper bound for the range in y"),
+                _counter(
+                    "fNpy", "Number of points along y used for the graphical representation"
+                ),
+                ("TStreamerObjectAny", "fContour", "Array to display contour levels",
+                 62, 24, 0, 0, (0, 0, 0, 0, 0), "TArrayD", ()),
+            ),
+        ),
+        "TF3": (
+            3522165386,
+            3,
+            (
+                _derived("TF2", "The Parametric 2-D function", -1179357544, 4),
+                _double("fZmin", "Lower bound for the range in z"),
+                _double("fZmax", "Upper bound for the range in z"),
+                _counter(
+                    "fNpz", "Number of points along z used for the graphical representation"
+                ),
             ),
         ),
     }

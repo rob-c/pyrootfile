@@ -32,6 +32,9 @@ FOAM = pathlib.Path(__file__).parent / "data" / "foam-6.40.root"
 #: Two binning schemes ROOT 6.40.04, configured with ``unfold``, wrote from ``unfold_donor.C``.
 UNFOLD = pathlib.Path(__file__).parent / "data" / "unfold-6.40.root"
 
+#: A ``TF2`` and a ``TF3`` ROOT 6.40.04 wrote from ``functions_donor.C``.
+FUNCTIONS = pathlib.Path(__file__).parent / "data" / "functions-6.40.root"
+
 #: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
 VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
 
@@ -126,5 +129,13 @@ def test_binning_scheme_layouts_are_the_ones_root_wrote_in_the_donor_file() -> N
     with open_file(UNFOLD) as root_file:
         layouts = root_file.layouts()
     for name in ("TUnfoldBinning", "TUnfoldBinningXML"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+
+
+def test_the_layouts_of_functions_of_more_variables_are_the_ones_root_wrote() -> None:
+    with open_file(FUNCTIONS) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TF2", "TF3"):
         assert layouts[name] == [INFOS[name]]
         assert checksum(name, INFOS[name][2]) == INFOS[name][0]

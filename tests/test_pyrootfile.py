@@ -26,6 +26,7 @@ from pyrootfile import (
 )
 from pyrootfile.winfo_drawn import DRAWN_INFOS
 from pyrootfile.winfo_geometry import GEOMETRY_INFOS
+from pyrootfile.buffer import gather
 
 DATA = pathlib.Path(__file__).parent / "data"
 FIXTURE = DATA / "graphs.root"
@@ -175,3 +176,15 @@ def test_the_drawing_and_geometry_layouts_are_the_ones_root_wrote(
     assert len(held) >= fewest
     for name in held:
         assert layouts[name] == [table[name]] == [INFOS[name]]
+def test_runs_end_to_end_are_taken_as_the_one_stretch_they_are() -> None:
+    assert gather(b"..abcdef..", [2, 4, 4, 5], [2, 0, 1, 3]) == b"abcdef"
+
+
+def test_runs_with_gaps_are_taken_from_their_own_stretch_of_the_basket() -> None:
+    data = bytes(range(200))
+    assert gather(data, [10, 20, 190], [3, 1, 5]) == data[10:13] + data[20:21] + data[190:195]
+
+
+def test_runs_out_of_order_or_overlapping_are_taken_one_after_another() -> None:
+    assert gather(b"abcdef", [3, 0, 1], [2, 2, 2]) == b"deabbc"
+    assert gather(b"abcdef", [3, 0], [0, 0]) == b""

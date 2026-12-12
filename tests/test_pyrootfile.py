@@ -23,6 +23,7 @@ from pyrootfile import (
     spelled,
     use_error_types,
 )
+from pyrootfile.buffer import gather
 
 FIXTURE = pathlib.Path(__file__).parent / "data" / "graphs.root"
 
@@ -115,3 +116,17 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
     name = "TVectorT<double>"
     assert checksum(name, INFOS[name][2]) == INFOS[name][0]
     assert INFOS[name][2][-1][9] == (4, "fNrows", name)
+
+
+def test_runs_end_to_end_are_taken_as_the_one_stretch_they_are() -> None:
+    assert gather(b"..abcdef..", [2, 4, 4, 5], [2, 0, 1, 3]) == b"abcdef"
+
+
+def test_runs_with_gaps_are_taken_from_their_own_stretch_of_the_basket() -> None:
+    data = bytes(range(200))
+    assert gather(data, [10, 20, 190], [3, 1, 5]) == data[10:13] + data[20:21] + data[190:195]
+
+
+def test_runs_out_of_order_or_overlapping_are_taken_one_after_another() -> None:
+    assert gather(b"abcdef", [3, 0, 1], [2, 2, 2]) == b"deabbc"
+    assert gather(b"abcdef", [3, 0], [0, 0]) == b""

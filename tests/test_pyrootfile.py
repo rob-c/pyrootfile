@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+from typing import Any
 
 import pytest
 
@@ -23,8 +24,11 @@ from pyrootfile import (
     spelled,
     use_error_types,
 )
+from pyrootfile.winfo_drawn import DRAWN_INFOS
+from pyrootfile.winfo_geometry import GEOMETRY_INFOS
 
-FIXTURE = pathlib.Path(__file__).parent / "data" / "graphs.root"
+DATA = pathlib.Path(__file__).parent / "data"
+FIXTURE = DATA / "graphs.root"
 
 #: A foam ROOT 6.40.04 wrote from the ``foam_donor.C`` beside it.
 FOAM = pathlib.Path(__file__).parent / "data" / "foam-6.40.root"
@@ -115,3 +119,23 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
     name = "TVectorT<double>"
     assert checksum(name, INFOS[name][2]) == INFOS[name][0]
     assert INFOS[name][2][-1][9] == (4, "fNrows", name)
+
+
+@pytest.mark.parametrize(
+    ("donor", "table", "fewest"),
+    [
+        ("drawn-6.40.root", {**DRAWN_INFOS, **GEOMETRY_INFOS}, 29),
+        ("geometry-6.40.root", GEOMETRY_INFOS, 50),
+        ("optical-6.40.root", GEOMETRY_INFOS, 20),
+    ],
+)
+def test_the_drawing_and_geometry_layouts_are_the_ones_root_wrote(
+    donor: str, table: dict[str, Any], fewest: int
+) -> None:
+    """Each donor was written by ROOT 6.40.04, and describes what it holds as the tables do."""
+    with open_file(DATA / donor) as root_file:
+        layouts = root_file.layouts()
+    held = [name for name in table if name in layouts]
+    assert len(held) >= fewest
+    for name in held:
+        assert layouts[name] == [table[name]] == [INFOS[name]]

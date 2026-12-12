@@ -121,6 +121,9 @@ guess, and a guess about layout is how physics data gets misread.
 
 from __future__ import annotations
 
+from .winfo_drawn import DRAWN_INFOS
+from .winfo_geometry import GEOMETRY_INFOS
+
 __all__ = [
     "ARRAY_LAYOUTS",
     "INFOS",
@@ -10514,3 +10517,6 @@ RULES: dict[str, tuple[str, ...]] = {
         'target="fNClusterRange" code="{ fNClusterRange = 0; }" ',
     ),
 }
+
+INFOS.update(DRAWN_INFOS)
+INFOS.update(GEOMETRY_INFOS)

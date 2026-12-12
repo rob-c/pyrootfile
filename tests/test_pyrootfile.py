@@ -24,9 +24,9 @@ from pyrootfile import (
     spelled,
     use_error_types,
 )
+from pyrootfile.buffer import gather
 from pyrootfile.winfo_drawn import DRAWN_INFOS
 from pyrootfile.winfo_geometry import GEOMETRY_INFOS
-from pyrootfile.buffer import gather
 
 DATA = pathlib.Path(__file__).parent / "data"
 FIXTURE = DATA / "graphs.root"

@@ -24,6 +24,7 @@ from pyrootfile import (
     spelled,
     use_error_types,
 )
+from pyrootfile.buffer import gather
 from pyrootfile.winfo_drawn import DRAWN_INFOS
 from pyrootfile.winfo_geometry import GEOMETRY_INFOS
 
@@ -32,6 +33,15 @@ FIXTURE = DATA / "graphs.root"
 
 #: A foam ROOT 6.40.04 wrote from the ``foam_donor.C`` beside it.
 FOAM = pathlib.Path(__file__).parent / "data" / "foam-6.40.root"
+
+#: Two binning schemes ROOT 6.40.04, configured with ``unfold``, wrote from ``unfold_donor.C``.
+UNFOLD = pathlib.Path(__file__).parent / "data" / "unfold-6.40.root"
+
+#: A ``TF2`` and a ``TF3`` ROOT 6.40.04 wrote from ``functions_donor.C``.
+FUNCTIONS = pathlib.Path(__file__).parent / "data" / "functions-6.40.root"
+
+#: A cubic and a quintic spline ROOT 6.40.04 wrote from ``splines_donor.C``.
+SPLINES = pathlib.Path(__file__).parent / "data" / "splines-6.40.root"
 
 #: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
 VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
@@ -121,6 +131,33 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
     assert INFOS[name][2][-1][9] == (4, "fNrows", name)
 
 
+def test_binning_scheme_layouts_are_the_ones_root_wrote_in_the_donor_file() -> None:
+    """Every node of a scheme points to its neighbours as well as to what it holds, and the
+    class a document describes adds nothing to it but its name."""
+    with open_file(UNFOLD) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TUnfoldBinning", "TUnfoldBinningXML"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+
+
+def test_the_layouts_of_functions_of_more_variables_are_the_ones_root_wrote() -> None:
+    with open_file(FUNCTIONS) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TF2", "TF3"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+
+
+def test_the_layouts_of_splines_and_their_knots_are_the_ones_root_wrote() -> None:
+    """A spline's knots follow one another in it, as many as its base class counts."""
+    with open_file(SPLINES) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TSpline", "TSpline3", "TSpline5", "TSplinePoly", "TSplinePoly3", "TSplinePoly5"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+
+
 @pytest.mark.parametrize(
     ("donor", "table", "fewest"),
     [
@@ -140,3 +177,15 @@ def test_the_drawing_and_geometry_layouts_are_the_ones_root_wrote(
     assert len(held) >= fewest
     for name in held:
         assert layouts[name] == [table[name]] == [INFOS[name]]
+def test_runs_end_to_end_are_taken_as_the_one_stretch_they_are() -> None:
+    assert gather(b"..abcdef..", [2, 4, 4, 5], [2, 0, 1, 3]) == b"abcdef"
+
+
+def test_runs_with_gaps_are_taken_from_their_own_stretch_of_the_basket() -> None:
+    data = bytes(range(200))
+    assert gather(data, [10, 20, 190], [3, 1, 5]) == data[10:13] + data[20:21] + data[190:195]
+
+
+def test_runs_out_of_order_or_overlapping_are_taken_one_after_another() -> None:
+    assert gather(b"abcdef", [3, 0, 1], [2, 2, 2]) == b"deabbc"
+    assert gather(b"abcdef", [3, 0], [0, 0]) == b""

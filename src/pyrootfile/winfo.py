@@ -25,8 +25,8 @@ donors: ``TF1``, ``TFormula`` and ``TF1Parameters`` from ``tgme.root`` - whose
 ``TMultiGraph`` ROOT fitted with a ``pol1`` - and ``TF1AbsComposition``,
 which ``tgme.root`` never needed, from ``tformula.root``, which ROOT 6.24
 wrote as well. That ``TFormula`` is version 13, the last without
-``fNumber``; ROOT 6.34 reads it. ``TF2`` and ``TF3`` have no donor here at
-all, so they are read - a file describes them - but not written.
+``fNumber``; ROOT 6.34 reads it. ``TF2`` and ``TF3`` are 6.40's, from
+``functions-6.40.root``.
 
 ``TObjString``, a ``TObject`` and the ``TString`` it wraps, comes from
 ``streamers.root``, the same at every vintage.
@@ -10499,6 +10499,189 @@ INFOS.update(
             (
                 ("TStreamerBasicType", "fIOBits", "", 11, 1, 0, 0,
                  (0, 0, 0, 0, 0), "unsigned char", ()),
+            ),
+        ),
+    }
+)
+
+def _pointer(name: str, typename: str) -> Element:
+    """A member that is a pointer to an object, streamed with its class."""
+    return ("TStreamerObjectPointer", name, "", 64, 8, 0, 0, (0, 0, 0, 0, 0), f"{typename}*", ())
+
+
+def _counter(name: str, title: str = "") -> Element:
+    """A member that is one ``int``."""
+    return ("TStreamerBasicType", name, title, 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ())
+
+
+def _double(name: str, title: str = "") -> Element:
+    """A member that is one ``double``."""
+    return ("TStreamerBasicType", name, title, 8, 8, 0, 0, (0, 0, 0, 0, 0), "double", ())
+
+
+def _derived(name: str, title: str, checksum: int, version: int) -> Element:
+    """The base class, whose checksum and version the description keeps."""
+    return ("TStreamerBase", name, title, 0, 0, 0, 0, (0, checksum, 0, 0, 0), "BASE", (version,))
+
+
+#: A binning scheme, harvested from ``tests/data/unfold-6.40.root``, which ROOT 6.40.04 - one
+#: configured with ``unfold`` - wrote from the ``unfold_donor.C`` beside it: each node points to
+#: those around it, and to its axes, their names and the function that weights its bins.
+INFOS.update(
+    {
+        "TUnfoldBinning": (
+            613892884,
+            17,
+            (
+                ("TStreamerBase", "TNamed", "The basis for a named object (name, title)",
+                 67, 0, 0, 0, (0, -541636036, 0, 0, 0), "BASE", (1,)),
+                _pointer("parentNode", "TUnfoldBinning"),
+                _pointer("childNode", "TUnfoldBinning"),
+                _pointer("nextNode", "TUnfoldBinning"),
+                _pointer("prevNode", "TUnfoldBinning"),
+                _pointer("fAxisList", "TObjArray"),
+                _pointer("fAxisLabelList", "TObjArray"),
+                _counter("fHasUnderflow"),
+                _counter("fHasOverflow"),
+                _counter("fDistributionSize"),
+                _counter("fFirstBin"),
+                _counter("fLastBin"),
+                _pointer("fBinFactorFunction", "TObject"),
+                _double("fBinFactorConstant"),
+            ),
+        ),
+        "TUnfoldBinningXML": (
+            3791921801,
+            17,
+            (
+                _derived(
+                    "TUnfoldBinning", "Complex binning schemes for TUnfoldDensity", 613892884, 17
+                ),
+            ),
+        ),
+    }
+)
+
+#: A function of two variables and one of three, harvested from
+#: ``tests/data/functions-6.40.root``, which ROOT 6.40.04 wrote from the ``functions_donor.C``
+#: beside it: each adds its own axis to the function of one variable fewer it is built on.
+INFOS.update(
+    {
+        "TF2": (
+            3115609752,
+            4,
+            (
+                _derived("TF1", "The Parametric 1-D function", 1914961880, 12),
+                _double("fYmin", "Lower bound for the range in y"),
+                _double("fYmax", "Upper bound for the range in y"),
+                _counter(
+                    "fNpy", "Number of points along y used for the graphical representation"
+                ),
+                ("TStreamerObjectAny", "fContour", "Array to display contour levels",
+                 62, 24, 0, 0, (0, 0, 0, 0, 0), "TArrayD", ()),
+            ),
+        ),
+        "TF3": (
+            3522165386,
+            3,
+            (
+                _derived("TF2", "The Parametric 2-D function", -1179357544, 4),
+                _double("fZmin", "Lower bound for the range in z"),
+                _double("fZmax", "Upper bound for the range in z"),
+                _counter(
+                    "fNpz", "Number of points along z used for the graphical representation"
+                ),
+            ),
+        ),
+    }
+)
+
+def _loop(name: str, title: str, typename: str, counter: str, owner: str) -> Element:
+    """A member that points to as many objects as another member counts, one after the other."""
+    return ("TStreamerLoop", name, title, 501, 8, 0, 0, (0, 0, 0, 0, 0), f"{typename}*",
+            (2, counter, owner))  # fmt: skip
+
+
+#: What each more coefficient of a spline's polynomial is called, by its member.
+_COEFFICIENTS = {
+    "fB": "First order expansion coefficient :  fB*1! is the first derivative at x",
+    "fC": "Second order expansion coefficient : fC*2! is the second derivative at x",
+    "fD": "Third order expansion coefficient :  fD*3! is the third derivative at x",
+    "fE": "Fourth order expansion coefficient : fE*4! is the fourth derivative at x",
+    "fF": "Fifth order expansion coefficient :  fF*5! is the fifth derivative at x",
+}
+
+#: The two splines and the knots they are made of, harvested from ``tests/data/splines-6.40.root``,
+#: which ROOT 6.40.04 wrote from the ``splines_donor.C`` beside it.
+INFOS.update(
+    {
+        "TSpline": (
+            3268904594,
+            2,
+            (
+                ("TStreamerBase", "TNamed", "The basis for a named object (name, title)",
+                 67, 0, 0, 0, (0, -541636036, 0, 0, 0), "BASE", (1,)),
+                _derived("TAttLine", "Line attributes", -1811462839, 2),
+                _derived("TAttFill", "Fill area attributes", -2545006, 2),
+                _derived("TAttMarker", "Marker attributes", 689802220, 3),
+                _double("fDelta", "Distance between equidistant knots"),
+                _double("fXmin", "Minimum value of abscissa"),
+                _double("fXmax", "Maximum value of abscissa"),
+                ("TStreamerBasicType", "fNp", "Number of knots",
+                 6, 4, 0, 0, (0, 0, 0, 0, 0), "int", ()),
+                ("TStreamerBasicType", "fKstep", "True of equidistant knots",
+                 18, 1, 0, 0, (0, 0, 0, 0, 0), "bool", ()),
+                ("TStreamerObjectPointer", "fHistogram", "Temporary histogram",
+                 64, 8, 0, 0, (0, 0, 0, 0, 0), "TH1F*", ()),
+                ("TStreamerObjectPointer", "fGraph", "Graph for drawing the knots",
+                 64, 8, 0, 0, (0, 0, 0, 0, 0), "TGraph*", ()),
+                _counter("fNpx", "Number of points used for graphical representation"),
+            ),
+        ),
+        "TSplinePoly": (
+            2213155690,
+            2,
+            (
+                ("TStreamerBase", "TObject", "Basic ROOT object",
+                 66, 0, 0, 0, (0, -1877229523, 0, 0, 0), "BASE", (1,)),
+                _double("fX", "Abscissa"),
+                _double("fY", "Constant term"),
+            ),
+        ),
+        "TSplinePoly3": (
+            751888921,
+            1,
+            (
+                _derived("TSplinePoly", "Spline polynomial terms", -2081811606, 2),
+                *(_double(name, _COEFFICIENTS[name]) for name in ("fB", "fC", "fD")),
+            ),
+        ),
+        "TSplinePoly5": (
+            3665922700,
+            1,
+            (
+                _derived("TSplinePoly", "Spline polynomial terms", -2081811606, 2),
+                *(_double(name, title) for name, title in _COEFFICIENTS.items()),
+            ),
+        ),
+        "TSpline3": (
+            3580003867,
+            2,
+            (
+                _derived("TSpline", "Spline base class", -1026062702, 2),
+                _loop("fPoly", "[fNp] Array of polynomial terms", "TSplinePoly3", "fNp", "TSpline"),
+                _double("fValBeg", "Initial value of first or second derivative"),
+                _double("fValEnd", "End value of first or second derivative"),
+                _counter("fBegCond", "0=no beg cond, 1=first derivative, 2=second derivative"),
+                _counter("fEndCond", "0=no end cond, 1=first derivative, 2=second derivative"),
+            ),
+        ),
+        "TSpline5": (
+            3515389731,
+            2,
+            (
+                _derived("TSpline", "Spline base class", -1026062702, 2),
+                _loop("fPoly", "[fNp] Array of polynomial terms", "TSplinePoly5", "fNp", "TSpline"),
             ),
         ),
     }

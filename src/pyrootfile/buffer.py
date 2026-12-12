@@ -63,6 +63,15 @@ class Named(dict[str, Any]):
         self.classname = classname
 
 
+def _masked(raw: Any, starts: Any, ends: Any) -> bytes:
+    """The runs from ``starts`` to ``ends`` in order, by a byte mask that steps up where one
+    starts and down where it ends: a byte per byte of ``raw``, where an index would cost eight."""
+    steps = np.zeros(len(raw) + 1, np.int8)
+    steps[starts] += 1
+    steps[ends] -= 1
+    return bytes(raw[np.cumsum(steps[:-1], dtype=np.int8).view(bool)].tobytes())
+
+
 def gather(data: bytes, starts: Any, lengths: Any) -> bytes:
     """The runs ``data[start:start + length]`` for every pair, end to end.
 
@@ -76,16 +85,16 @@ def gather(data: bytes, starts: Any, lengths: Any) -> bytes:
     starts, lengths = starts[kept], lengths[kept]
     if not len(starts):
         return b""
-    raw = np.frombuffer(data, np.uint8)
     ends = starts + lengths
     if np.all(starts[1:] >= ends[:-1]):
-        # In order and apart, which is every basket's case: a byte mask that
-        # steps up where a run starts and down where it ends costs a byte per
-        # byte of basket, where an index would cost eight.
-        steps = np.zeros(len(raw) + 1, np.int8)
-        steps[starts] += 1
-        steps[ends] -= 1
-        return bytes(raw[np.cumsum(steps[:-1], dtype=np.int8).view(bool)].tobytes())
+        # In order and apart, which is every basket's case. Only the stretch of the basket
+        # these runs lie in is looked at: a loop takes a basket of a million entries a
+        # step at a time, and each step would otherwise cost what the whole basket does.
+        low, high = int(starts[0]), int(ends[-1])
+        if high - low == int(lengths.sum()):
+            return bytes(data[low:high])  # end to end, as plain numbers are kept
+        return _masked(np.frombuffer(data, np.uint8)[low:high], starts - low, ends - low)
+    raw = np.frombuffer(data, np.uint8)
     before = np.cumsum(lengths) - lengths
     index = np.repeat(starts - before, lengths) + np.arange(int(lengths.sum()))
     return bytes(raw[index].tobytes())

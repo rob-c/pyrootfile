@@ -10593,6 +10593,97 @@ INFOS.update(
     }
 )
 
+def _loop(name: str, title: str, typename: str, counter: str, owner: str) -> Element:
+    """A member that points to as many objects as another member counts, one after the other."""
+    return ("TStreamerLoop", name, title, 501, 8, 0, 0, (0, 0, 0, 0, 0), f"{typename}*",
+            (2, counter, owner))  # fmt: skip
+
+
+#: What each more coefficient of a spline's polynomial is called, by its member.
+_COEFFICIENTS = {
+    "fB": "First order expansion coefficient :  fB*1! is the first derivative at x",
+    "fC": "Second order expansion coefficient : fC*2! is the second derivative at x",
+    "fD": "Third order expansion coefficient :  fD*3! is the third derivative at x",
+    "fE": "Fourth order expansion coefficient : fE*4! is the fourth derivative at x",
+    "fF": "Fifth order expansion coefficient :  fF*5! is the fifth derivative at x",
+}
+
+#: The two splines and the knots they are made of, harvested from ``tests/data/splines-6.40.root``,
+#: which ROOT 6.40.04 wrote from the ``splines_donor.C`` beside it.
+INFOS.update(
+    {
+        "TSpline": (
+            3268904594,
+            2,
+            (
+                ("TStreamerBase", "TNamed", "The basis for a named object (name, title)",
+                 67, 0, 0, 0, (0, -541636036, 0, 0, 0), "BASE", (1,)),
+                _derived("TAttLine", "Line attributes", -1811462839, 2),
+                _derived("TAttFill", "Fill area attributes", -2545006, 2),
+                _derived("TAttMarker", "Marker attributes", 689802220, 3),
+                _double("fDelta", "Distance between equidistant knots"),
+                _double("fXmin", "Minimum value of abscissa"),
+                _double("fXmax", "Maximum value of abscissa"),
+                ("TStreamerBasicType", "fNp", "Number of knots",
+                 6, 4, 0, 0, (0, 0, 0, 0, 0), "int", ()),
+                ("TStreamerBasicType", "fKstep", "True of equidistant knots",
+                 18, 1, 0, 0, (0, 0, 0, 0, 0), "bool", ()),
+                ("TStreamerObjectPointer", "fHistogram", "Temporary histogram",
+                 64, 8, 0, 0, (0, 0, 0, 0, 0), "TH1F*", ()),
+                ("TStreamerObjectPointer", "fGraph", "Graph for drawing the knots",
+                 64, 8, 0, 0, (0, 0, 0, 0, 0), "TGraph*", ()),
+                _counter("fNpx", "Number of points used for graphical representation"),
+            ),
+        ),
+        "TSplinePoly": (
+            2213155690,
+            2,
+            (
+                ("TStreamerBase", "TObject", "Basic ROOT object",
+                 66, 0, 0, 0, (0, -1877229523, 0, 0, 0), "BASE", (1,)),
+                _double("fX", "Abscissa"),
+                _double("fY", "Constant term"),
+            ),
+        ),
+        "TSplinePoly3": (
+            751888921,
+            1,
+            (
+                _derived("TSplinePoly", "Spline polynomial terms", -2081811606, 2),
+                *(_double(name, _COEFFICIENTS[name]) for name in ("fB", "fC", "fD")),
+            ),
+        ),
+        "TSplinePoly5": (
+            3665922700,
+            1,
+            (
+                _derived("TSplinePoly", "Spline polynomial terms", -2081811606, 2),
+                *(_double(name, title) for name, title in _COEFFICIENTS.items()),
+            ),
+        ),
+        "TSpline3": (
+            3580003867,
+            2,
+            (
+                _derived("TSpline", "Spline base class", -1026062702, 2),
+                _loop("fPoly", "[fNp] Array of polynomial terms", "TSplinePoly3", "fNp", "TSpline"),
+                _double("fValBeg", "Initial value of first or second derivative"),
+                _double("fValEnd", "End value of first or second derivative"),
+                _counter("fBegCond", "0=no beg cond, 1=first derivative, 2=second derivative"),
+                _counter("fEndCond", "0=no end cond, 1=first derivative, 2=second derivative"),
+            ),
+        ),
+        "TSpline5": (
+            3515389731,
+            2,
+            (
+                _derived("TSpline", "Spline base class", -1026062702, 2),
+                _loop("fPoly", "[fNp] Array of polynomial terms", "TSplinePoly5", "fNp", "TSpline"),
+            ),
+        ),
+    }
+)
+
 #: The streamer rules ROOT 6.40.04 keeps for the classes a file describes, by class - what a
 #: file's ``listOfRules`` holds, and what reading an older version of that class goes by.
 #: Harvested from the ``listOfRules`` list of a tree the oracle wrote, whose two rules are

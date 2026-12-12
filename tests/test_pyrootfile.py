@@ -35,6 +35,9 @@ UNFOLD = pathlib.Path(__file__).parent / "data" / "unfold-6.40.root"
 #: A ``TF2`` and a ``TF3`` ROOT 6.40.04 wrote from ``functions_donor.C``.
 FUNCTIONS = pathlib.Path(__file__).parent / "data" / "functions-6.40.root"
 
+#: A cubic and a quintic spline ROOT 6.40.04 wrote from ``splines_donor.C``.
+SPLINES = pathlib.Path(__file__).parent / "data" / "splines-6.40.root"
+
 #: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
 VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
 
@@ -137,5 +140,14 @@ def test_the_layouts_of_functions_of_more_variables_are_the_ones_root_wrote() ->
     with open_file(FUNCTIONS) as root_file:
         layouts = root_file.layouts()
     for name in ("TF2", "TF3"):
+        assert layouts[name] == [INFOS[name]]
+        assert checksum(name, INFOS[name][2]) == INFOS[name][0]
+
+
+def test_the_layouts_of_splines_and_their_knots_are_the_ones_root_wrote() -> None:
+    """A spline's knots follow one another in it, as many as its base class counts."""
+    with open_file(SPLINES) as root_file:
+        layouts = root_file.layouts()
+    for name in ("TSpline", "TSpline3", "TSpline5", "TSplinePoly", "TSplinePoly3", "TSplinePoly5"):
         assert layouts[name] == [INFOS[name]]
         assert checksum(name, INFOS[name][2]) == INFOS[name][0]

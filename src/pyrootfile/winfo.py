@@ -6312,6 +6312,20 @@ INFOS.update({
     )),
 })
 
+#: What a tree's ``fFriends`` holds one of for every ``AddFriend``, harvested from a donor
+#: written by ROOT 6.40.04. A tree only says it holds a ``TList``, so nothing but a tree
+#: written with a friend brings this in.
+INFOS.update({
+    "TFriendElement": (661722749, 2, (
+        ('TStreamerBase', 'TNamed', 'The basis for a named object (name, title)',
+         67, 0, 0, 0, (0, -541636036, 0, 0, 0), 'BASE', (1,)),
+        ('TStreamerString', 'fTreeName', 'name of the friend TTree',
+         65, 24, 0, 0, (0, 0, 0, 0, 0), 'TString', ()),
+        ('TStreamerBasicType', 'fOwnFile', 'true if file is managed by this class',
+         18, 1, 0, 0, (0, 0, 0, 0, 0), 'bool', ()),
+    )),
+})
+
 #: One colour, harvested from a donor written by ROOT 6.40.04 - a ``TColor`` at index 2.
 INFOS.update({
     "TColor": (3541594740, 2, (

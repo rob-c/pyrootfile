@@ -43,6 +43,9 @@ FUNCTIONS = pathlib.Path(__file__).parent / "data" / "functions-6.40.root"
 #: A cubic and a quintic spline ROOT 6.40.04 wrote from ``splines_donor.C``.
 SPLINES = pathlib.Path(__file__).parent / "data" / "splines-6.40.root"
 
+#: A tree and its four friends, which ROOT 6.40.04 wrote from ``friends_donor.C``.
+FRIENDS = pathlib.Path(__file__).parent / "data" / "friends-6.40.root"
+
 #: A ``TVectorD`` of three elements ROOT 6.40.04 wrote under the name ``v``.
 VECTOR = pathlib.Path(__file__).parent / "data" / "vector-6.40.root"
 
@@ -129,6 +132,13 @@ def test_vector_layout_is_the_one_root_wrote_in_the_donor_file() -> None:
     name = "TVectorT<double>"
     assert checksum(name, INFOS[name][2]) == INFOS[name][0]
     assert INFOS[name][2][-1][9] == (4, "fNrows", name)
+
+
+def test_the_layout_of_a_tree_s_friend_is_the_one_root_wrote_in_the_donor_file() -> None:
+    """A tree says it holds a list, not of what: the friends in it are described by this."""
+    with open_file(FRIENDS) as root_file:
+        assert root_file.layouts()["TFriendElement"] == [INFOS["TFriendElement"]]
+    assert checksum("TFriendElement", INFOS["TFriendElement"][2]) == INFOS["TFriendElement"][0]
 
 
 def test_binning_scheme_layouts_are_the_ones_root_wrote_in_the_donor_file() -> None:

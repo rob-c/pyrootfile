@@ -32,7 +32,15 @@ from .errors import (
 from .jagged import Jagged, concatenate, convert_with, scattered, take
 from .known import KNOWN, STREAMS_ITSELF
 from .rootarrays import ARRAYS
-from .streamers import Described, Member, read_infos, read_layouts, read_streamers, reconcile
+from .streamers import (
+    Described,
+    Member,
+    read_infos,
+    read_layouts,
+    read_rules,
+    read_streamers,
+    reconcile,
+)
 from .wclasses import Layout, checksum, harvested
 from .wdeclared import STL_KINDS, parse_type
 from .winfo import INFOS, RULES, UNSTREAMED, WRITER, Element
@@ -89,6 +97,7 @@ __all__ = [
     "read_infos",
     "read_keys",
     "read_layouts",
+    "read_rules",
     "read_streamers",
     "concatenate",
     "convert_with",

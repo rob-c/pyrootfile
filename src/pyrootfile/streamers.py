@@ -228,6 +228,22 @@ FULL["TStreamerInfo"] = _info_in_full
 FULL["TObjArray"] = lambda buf: buf.objarray(FULL)
 
 
+class Rules(list[str]):
+    """``listOfRules``: the rules, as their text, for reading older versions of the classes."""
+
+
+def _rule(buf: Buffer) -> str:
+    """One rule: a ``TObjString``, of which there is only the text to keep."""
+    _, end = buf.header()
+    buf.tobject()
+    text = buf.string()
+    buf.resume(end)
+    return text
+
+
+FULL["TList"] = lambda buf: Rules(buf.tlist({"TObjString": _rule}))
+
+
 #: The file :func:`read_infos` last described the layouts of, which ROOT's
 #: ``TStreamerInfo::BuildCheck`` warning names. That warning fires while the file is being
 #: opened, and the caller which notes those layouts (:func:`.reflection.note_file_infos`) is
@@ -238,16 +254,27 @@ LAST_SOURCE = ""
 def read_infos(source: Source) -> list[tuple[str, Described]]:
     """Every class this file describes, in full and in the order it does - a class twice
     when the file holds objects of two of its versions."""
-    from .container import Key
-
     global LAST_SOURCE
 
-    seek, nbytes = source.info
     LAST_SOURCE = str(getattr(source, "name", "") or "")
+    return [info for info in _record(source) if isinstance(info, tuple)]
+
+
+def read_rules(source: Source) -> Rules | None:
+    """The rules this file keeps for reading older versions of its classes, each the text ROOT
+    keeps it as; ``None`` where it keeps no list of any, as most files do not."""
+    return next((held for held in _record(source) if isinstance(held, Rules)), None)
+
+
+def _record(source: Source) -> list[Any]:
+    """The file's record of what it holds: its classes' layouts, and its rules after them."""
+    from .container import Key
+
+    seek, nbytes = source.info
     if seek <= 0 or nbytes <= 0:
         return []
     key = Key(Buffer(source.read(seek, min(nbytes, KEY_WINDOW))))
-    return [info for info in key.buffer(source).tlist(FULL) if isinstance(info, tuple)]
+    return list(key.buffer(source).tlist(FULL))
 
 
 def read_layouts(source: Source) -> dict[str, list[Described]]:

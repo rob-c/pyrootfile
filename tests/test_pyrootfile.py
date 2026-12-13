@@ -21,10 +21,13 @@ from pyrootfile import (
     open_file,
     parse_cxx,
     parse_type,
+    read_infos,
+    read_rules,
     spelled,
     use_error_types,
 )
 from pyrootfile.buffer import gather
+from pyrootfile.winfo import RULES
 from pyrootfile.winfo_drawn import DRAWN_INFOS
 from pyrootfile.winfo_geometry import GEOMETRY_INFOS
 
@@ -199,3 +202,19 @@ def test_runs_with_gaps_are_taken_from_their_own_stretch_of_the_basket() -> None
 def test_runs_out_of_order_or_overlapping_are_taken_one_after_another() -> None:
     assert gather(b"abcdef", [3, 0, 1], [2, 2, 2]) == b"deabbc"
     assert gather(b"abcdef", [3, 0], [0, 0]) == b""
+
+
+def test_a_file_s_rules_for_reading_older_classes_are_its_own_text_and_most_files_have_none():
+    with open_file(FOAM) as root_file:
+        rules = read_rules(root_file._source)
+        described = read_infos(root_file._source)
+    assert rules is not None and len(rules) == 1
+    assert rules[0].startswith('type=read sourceClass="TFoam" targetClass="TFoam" version="[1]"')
+    assert "TFoam" in dict(described) and all(isinstance(one, tuple) for one in described)
+    with open_file(FIXTURE) as root_file:
+        assert read_rules(root_file._source) is None
+
+
+def test_the_rule_written_for_a_foam_is_the_one_root_writes():
+    with open_file(FOAM) as root_file:
+        assert tuple(read_rules(root_file._source) or ()) == RULES["TFoam"]

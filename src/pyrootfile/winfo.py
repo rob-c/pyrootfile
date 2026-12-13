@@ -10713,6 +10713,18 @@ RULES: dict[str, tuple[str, ...]] = {
         'type=read sourceClass="TTree" targetClass="TTree" version="[-18]" source="" '
         'target="fNClusterRange" code="{ fNClusterRange = 0; }" ',
     ),
+    "TFoam": (
+        'type=read sourceClass="TFoam" targetClass="TFoam" version="[1]" source="int '
+        'fNCells; TFoamCell** fCells; TRefArray* fCellsAct; " '
+        'target="fNCells,fCells,fCellsAct" include="TRefArray.h" code="{fNCells = '
+        'onfile.fNCells; \\n         fCells = onfile.fCells; \\n         onfile.fCells = '
+        'nullptr; \\n         fCellsAct.clear(); \\n         for (Int_t i=0; i < '
+        'onfile.fCellsAct->GetEntries(); ++i) { \\n            const TObject* cellp = '
+        'onfile.fCellsAct->At(i); \\n            for (Int_t j=0; j < fNCells; ++j) { \\n   '
+        '            if (cellp == fCells[j]) { \\n                 '
+        'fCellsAct.push_back(j); \\n                 break; \\n               } \\n         '
+        '   } \\n         }}" ',
+    ),
 }
 
 INFOS.update(DRAWN_INFOS)

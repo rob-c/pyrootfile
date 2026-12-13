@@ -36,7 +36,7 @@ KEY_WINDOW = 512
 class Member:
     """One data member of one class, as the file describes it."""
 
-    __slots__ = ("name", "title", "stype", "typename", "length", "count", "dims")
+    __slots__ = ("name", "title", "stype", "typename", "length", "count", "dims", "ranged")
 
     def __init__(
         self,
@@ -47,6 +47,7 @@ class Member:
         length: int,
         count: str = "",
         dims: tuple[int, ...] = (),
+        ranged: bool = True,
     ) -> None:
         self.name = name
         #: The declaration's trailing comment, where a packed float keeps its range.
@@ -59,9 +60,17 @@ class Member:
         #: The lengths of a fixed array's dimensions, outermost first - ``fMatrix[4][4]``'s
         #: ``(4, 4)`` - which is the shape its ``length`` values were declared in.
         self.dims = dims
+        #: Whether a range in the title packs the values: ROOT's own files say so of every one
+        #: that does, in a bit of the element's.
+        self.ranged = ranged
 
     def __repr__(self) -> str:
         return f"<Member {self.typename} {self.name}>"
+
+
+#: ``TStreamerElement::kHasRange``, and the version of the class from which ROOT asks it
+#: whether the title has a range in it: before, the element held the range's numbers itself.
+HAS_RANGE, RANGE_BIT_VERSION = 1 << 6, 4
 
 
 def read_element(buf: Buffer, depth: int = 1, counted: bool = False) -> Member:
@@ -78,7 +87,10 @@ def read_element(buf: Buffer, depth: int = 1, counted: bool = False) -> Member:
     for _ in range(depth - 1):
         buf.header()
     base, inner = buf.header()
-    name, title = buf.named()
+    _titled, after = buf.header()
+    _unique, bits = buf.tobject()
+    name, title = buf.string(), buf.string()
+    buf.resume(after)
     stype = buf.i32()
     buf.i32()  # how many bytes the member takes in memory
     length = buf.i32()
@@ -91,7 +103,9 @@ def read_element(buf: Buffer, depth: int = 1, counted: bool = False) -> Member:
         buf.i32()  # the version of the class the counter belongs to
         count = buf.string()
     buf.resume(end)
-    return Member(name, title, stype, typename, length, count, _dims(dimensions, sizes, length))
+    ranged = base < RANGE_BIT_VERSION or bool(bits & HAS_RANGE)
+    shape = _dims(dimensions, sizes, length)
+    return Member(name, title, stype, typename, length, count, shape, ranged)
 
 
 def _dims(dimensions: int, sizes: Sequence[int], length: int) -> tuple[int, ...]:

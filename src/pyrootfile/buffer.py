@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import datetime
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import cache
 from typing import Any
 
@@ -409,8 +409,19 @@ class Buffer:
         it was written in is known, and it is that file's records that name the process.
         """
         _version, unique, bits = self.scalars(_TOBJECT)
-        process = self.u16() if bits & IS_REFERENCED else None
+        process = self.process() if bits & IS_REFERENCED else None
         return unique, bits, process
+
+    def process(self) -> int:
+        """Which of the file's ``ProcessID`` records a reference, or an object one may point at,
+        was numbered by. Read by a name of its own because the number means something only in
+        the file it was written in: what copies the bytes to another has to change it."""
+        return self.u16()
+
+    def noted(self, what: str, read: Callable[[Buffer], Any]) -> Any:
+        """What ``read`` reads here, ``what`` saying what that is, for a buffer that keeps note
+        of what it meets on the way; this one does not."""
+        return read(self)
 
     def named(self) -> tuple[str, str]:
         """A ``TNamed``: the name and title every ROOT object carries."""

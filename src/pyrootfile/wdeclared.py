@@ -551,7 +551,7 @@ class Catalogue:
             return (kind, field.name, field.comment, stype, POINTER_SIZE * length, length,
                     len(dims), maxidx, streamer_name(element), ())  # fmt: skip
         kind = "TStreamerObject" if tobject else "TStreamerObjectAny"
-        return (kind, field.name, field.comment, (OBJECT if tobject else ANY) + OFFSET_L,
+        return (kind, field.name, field.comment, _held_type(name, tobject) + OFFSET_L,
                 POINTER_SIZE * length, length, len(dims), maxidx, name, ())  # fmt: skip
 
     def _basic(
@@ -783,7 +783,7 @@ class Catalogue:
         tobject = self.tobject(name)
         if not found.stars:
             kind = "TStreamerObject" if tobject else "TStreamerObjectAny"
-            return (kind, field.name, field.comment, OBJECT if tobject else ANY, POINTER_SIZE,
+            return (kind, field.name, field.comment, _held_type(name, tobject), POINTER_SIZE,
                     0, 0, NO_DIMS, name, ())  # fmt: skip
         stype = _POINTERS[tobject, field.comment.startswith("->")]
         kind = "TStreamerObjectPointer" if tobject else "TStreamerObjectAnyPointer"
@@ -795,6 +795,12 @@ class Catalogue:
 #: promises it is never null.
 _POINTERS = {(True, True): OBJECT_P, (True, False): OBJECT_PP,
              (False, True): ANY_P, (False, False): ANY_PP}  # fmt: skip
+
+
+def _held_type(name: str, tobject: bool) -> int:
+    """The streamer type of an object held by value: ``TObject`` and ``TNamed`` have one of
+    their own, as ``TStreamerObject``'s constructor gives them by name."""
+    return {"TObject": TOBJECT, "TNamed": TNAMED}.get(name, OBJECT if tobject else ANY)
 
 
 #: How a member is described, tried in order until one recognises it.

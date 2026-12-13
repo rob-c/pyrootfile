@@ -442,7 +442,42 @@ class Catalogue:
                 self.dropped.extend(_drops(declared.name, field.name, unsaved))
                 continue
             found.append(self._member(declared, field, field.name in counters))
+        for counter in counters - {field.name for field in declared.fields}:
+            self._mark_counter(self._holder(declared, str(counter)), str(counter))
         return tuple(found)
+
+    def _mark_counter(self, holder: Declaration | None, counter: str) -> None:
+        """See that the member ``counter`` a base has is described as a counter.
+
+        ``TStreamerBasicPointer::Init`` finds the counter of an array wherever the class has
+        it, its bases' layouts included, and makes it ``kCounter`` there and then: describing
+        a class changes the description of its base."""
+        if holder is None:
+            return
+        sum_, version, elements = self.info(holder.name)
+        made = tuple(
+            (*each[:3], COUNTER, *each[4:]) if each[1] == counter and each[3] == 3 else each
+            for each in elements
+        )
+        self.infos[holder.name] = (sum_, version, made)
+        self._plans.pop(holder.name, None)
+
+    def _holder(self, declared: Declaration, member: str) -> Declaration | None:
+        """The class that declares ``member``: ``declared``, or the first of its bases to."""
+        if any(field.name == member for field in declared.fields):
+            return declared
+        for base in filter(None, map(self.declared, declared.bases)):
+            found = self._holder(base, member)
+            if found is not None:
+                return found
+        return None
+
+    def _counting(self, owner: Declaration, counter: str) -> tuple[int, str, str]:
+        """What an array's element says of its counter: the version of the class that declares
+        it, its name, and that class - a base's, where it is a base's. ROOT reads the array
+        as having nothing in it when the class named has no such member."""
+        holder = self._holder(owner, counter) or owner
+        return _class_version(holder, holder.version), counter, holder.name
 
     def _base(self, name: str) -> Element:
         """One base of a class, as ROOT describes it.
@@ -588,7 +623,7 @@ class Catalogue:
         if basic is None or count is None:
             return None
         stype, typename, size = basic
-        counted = (_class_version(owner, owner.version), count, owner.name)
+        counted = self._counting(owner, count)
         return ("TStreamerBasicPointer", field.name, field.comment, stype + OFFSET_P, size,
                 0, 0, NO_DIMS, typename + "*", counted)  # fmt: skip
 
@@ -649,7 +684,7 @@ class Catalogue:
             return None
         counter = _counter_of(field)
         if counter is not None:
-            counted = (_class_version(owner, owner.version), counter, owner.name)
+            counted = self._counting(owner, counter)
             return ("TStreamerLoop", field.name, field.comment, STREAM_LOOP, POINTER_SIZE,
                     0, 0, NO_DIMS, streamer_name(found), counted)  # fmt: skip
         return ("TStreamerSTL", field.name, field.comment, STL_P, POINTER_SIZE, 0, 0,
@@ -767,7 +802,7 @@ class Catalogue:
         if not self.known(name):
             return None
         self.describe(name)
-        counted = (_class_version(owner, owner.version), count, owner.name)
+        counted = self._counting(owner, count)
         return ("TStreamerLoop", field.name, field.comment, STREAM_LOOP, POINTER_SIZE, 0, 0,
                 NO_DIMS, streamer_name(found), counted)  # fmt: skip
 

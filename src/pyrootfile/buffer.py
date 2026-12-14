@@ -204,6 +204,20 @@ class Written(list[Any]):
         self.name = str(name)
 
 
+def _filling(held: str, fields: Any) -> list[tuple[str, Any]] | None:
+    """The members ``fields`` gives for ``held``, each read for one object after another."""
+    steps = fields(held) if fields is not None else None
+    return None if steps is None else [(label, _each(label, step)) for label, step in steps]
+
+
+def _each(label: str, step: Any) -> Any:
+    def fill(buf: Buffer, rows: list[Any]) -> None:
+        for row in rows:
+            row[label] = step(buf, row)
+
+    return fill
+
+
 class Buffer:
     """A cursor over one decompressed ROOT record.
 
@@ -557,7 +571,9 @@ class Buffer:
         self.resume(end)
         return Written(items, name)
 
-    def clones(self, classes: dict[str, Any], fields: Any = None) -> list[Any]:
+    def clones(
+        self, classes: dict[str, Any], fields: Any = None, columns: Any = None
+    ) -> list[Any]:
         """A ``TClonesArray``: many objects of one class, the class written once.
 
         ROOT keeps a pool of objects of a single class and reuses it entry
@@ -570,7 +586,9 @@ class Buffer:
         - every object's first member, then every object's second - with no
         byte per slot, since an array written that way cannot have holes.
         ``fields`` is asked for the members of the held class, in order, when
-        the array turns out to be one of those.
+        the array turns out to be one of those. ``columns`` may be asked
+        instead: what it gives for each member reads that of every object at
+        once, as a container has to be, which has one record for them all.
         """
         version, end = self.header()
         bits = self.tobject()[1] if version > 2 else 0
@@ -579,21 +597,20 @@ class Buffer:
         held = self.string().partition(";")[0]  # the class, and the version of it
         count, _low = abs(self.i32()), self.i32()
         if bits & BYPASS_STREAMER and not bits & NO_MEMBER_WISE:
-            return Clones(self._memberwise_clones(held, count, end, fields), held)
+            fills = _filling(held, fields) if columns is None else columns(held)
+            return Clones(self._memberwise_clones(held, count, end, fills), held)
         return Clones(self._streamed_clones(held, count, end, classes), held)
 
-    def _memberwise_clones(self, held: str, count: int, end: int | None, fields: Any) -> list[Any]:
-        steps = fields(held) if fields is not None else None
-        if steps is None:
+    def _memberwise_clones(self, held: str, count: int, end: int | None, fills: Any) -> list[Any]:
+        if fills is None:
             raise _errors.unsupported_error(
                 f"a TClonesArray of {held} was written field by field, and this "
                 f"file's streamer information does not describe {held} well "
                 f"enough to read it that way"
             )
         rows: list[Any] = [{} for _ in range(count)]
-        for label, step in steps:
-            for row in rows:
-                row[label] = step(self, row)
+        for _label, fill in fills:
+            fill(self, rows)
         self._require_clone_end(held, count, end)
         self.resume(end)
         return rows

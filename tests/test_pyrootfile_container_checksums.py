@@ -28,3 +28,14 @@ def test_a_container_of_pointers_to_const_objects_is_told_from_one_of_pointers()
     checksum, _version, elements = catalogue.info("Vc")
     assert [each[8] for each in elements] == ["list<const TObject*>", "list<TObject*>"]
     assert checksum == 0xFCB30A43
+
+
+def test_a_container_of_pointers_to_a_const_class_of_the_program_s_is_described() -> None:
+    """``vector<const Normal*>`` of ``roottest/root/io/const``: the class is ``Normal``."""
+    catalogue = Catalogue({
+        "Normal": Declaration("Normal", 1, False, (), ()),
+        "Holder": Declaration("Holder", 1, False, (),
+                              (Field("v1", "std::vector<const Normal*>", "", ()),)),
+    })  # fmt: skip
+    _checksum, _version, elements = catalogue.info("Holder")
+    assert [each[8] for each in elements] == ["vector<const Normal*>"]

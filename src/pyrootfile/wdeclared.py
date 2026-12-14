@@ -768,7 +768,7 @@ class Catalogue:
             return basic[0]
         if content.stars:
             if content.name not in ("string", "TString"):
-                self._require(content.name)
+                self._require(_unqualified(content.name))
             return OBJECT_P
         if content.name not in STL_KINDS and content.name not in ("string", "TString"):
             name = class_name(content)

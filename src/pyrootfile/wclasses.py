@@ -103,7 +103,8 @@ class Layout(NamedTuple):
 
 
 def checksum(name: str, elements: tuple[Element, ...]) -> int:
-    """``TClass::GetCheckSum`` over a class's streamer elements."""
+    """``TClass::GetCheckSum`` over a class's streamer elements: of a base that is a container,
+    ``vector<unsigned short>``, its name alone, which its element gives twice."""
     found = _mixed(0, name)
     for kind, member, title, stype, _size, _length, dims, maxima, typename, _extra in elements:
         if kind == "TStreamerBase":
@@ -111,7 +112,10 @@ def checksum(name: str, elements: tuple[Element, ...]) -> int:
             continue
         if stype == 3 and typename not in INTEGERS:  # an enum counts once more before it
             found = (found * 3 + 1) & 0xFFFFFFFF
-        found = _mixed(_mixed(found, member), typename)
+        found = _mixed(found, member)
+        if member == typename:
+            continue
+        found = _mixed(found, typename)
         for dimension in maxima[:dims]:
             found = (found * 3 + dimension) & 0xFFFFFFFF
         found = _mixed(found, _bracketed(title))

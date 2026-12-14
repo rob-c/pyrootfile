@@ -492,10 +492,9 @@ class Catalogue:
         if found.name in STL_KINDS and found.args and not found.stars:
             spelled = streamer_name(found)
             made = self._container_of(Field(spelled, spelled, "", ()), found, ())
-            # ROOT gives such an element no type name of its own - ``ls()`` shows the container
-            # in the name column and computes the type name from it - and the checksum says
-            # so: with the name repeated as the type name it is not ``0x6ec7be1e``.
-            return (*made[:8], "", made[9])
+            # The name is the type name too, though the checksum counts it once. A file that
+            # leaves the type name out crashes ROOT, which looks the container up by it.
+            return made
         if not self.known(name):
             raise _errors.unsupported_error(
                 f"a class derives from {name}, which is neither a class the program declares "

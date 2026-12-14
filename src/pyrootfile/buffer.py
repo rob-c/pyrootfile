@@ -167,11 +167,16 @@ class Listed(list[Any]):
     options: list[str]
     #: The class each entry named itself as, ``""`` for a null or one pointed back at.
     classes: list[str]
+    #: The list's own name, empty for one given none.
+    name: str
 
-    def __init__(self, items: Any = (), options: Any = (), classes: Any = ()) -> None:
+    def __init__(
+        self, items: Any = (), options: Any = (), classes: Any = (), name: str = ""
+    ) -> None:
         super().__init__(items)
         self.options = list(options)
         self.classes = list(classes)
+        self.name = str(name)
 
 
 class Clones(list[Any]):
@@ -198,10 +203,13 @@ class Written(list[Any]):
 
     #: The name on file, empty for a collection written with none.
     name: str
+    #: The class each entry named itself as, ``""`` for an empty slot or one pointed back at.
+    classes: list[str]
 
-    def __init__(self, items: Any = (), name: str = "") -> None:
+    def __init__(self, items: Any = (), name: str = "", classes: Any = ()) -> None:
         super().__init__(items)
         self.name = str(name)
+        self.classes = list(classes)
 
 
 def _filling(held: str, fields: Any) -> list[tuple[str, Any]] | None:
@@ -533,8 +541,7 @@ class Buffer:
                 f"a TList of version {version} is older than any that names itself"
             )
         self.tobject()
-        self.string()
-        items = Listed()
+        items = Listed(name=self.string())
         for _ in range(self.i32()):
             items.classes.append(self._next_class())
             items.append(self.any(classes))
@@ -567,9 +574,12 @@ class Buffer:
             self.tobject()
         name = self.string() if version > 1 else ""
         size, _low = self.i32(), self.i32()
-        items = [self.any(classes) for _ in range(size)]
+        items = Written((), name)
+        for _ in range(size):
+            items.classes.append(self._next_class())
+            items.append(self.any(classes))
         self.resume(end)
-        return Written(items, name)
+        return items
 
     def clones(
         self, classes: dict[str, Any], fields: Any = None, columns: Any = None

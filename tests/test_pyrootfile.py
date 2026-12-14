@@ -30,6 +30,7 @@ from pyrootfile.buffer import gather
 from pyrootfile.winfo import RULES
 from pyrootfile.winfo_drawn import DRAWN_INFOS
 from pyrootfile.winfo_geometry import GEOMETRY_INFOS
+from pyrootfile.winfo_values import VALUE_INFOS
 
 DATA = pathlib.Path(__file__).parent / "data"
 FIXTURE = DATA / "graphs.root"
@@ -178,6 +179,7 @@ def test_the_layouts_of_splines_and_their_knots_are_the_ones_root_wrote() -> Non
         ("geometry-6.40.root", GEOMETRY_INFOS, 50),
         ("optical-6.40.root", GEOMETRY_INFOS, 20),
         ("isotope-6.40.root", GEOMETRY_INFOS, 5),
+        ("values-6.40.root", VALUE_INFOS, 18),
     ],
 )
 def test_the_drawing_and_geometry_layouts_are_the_ones_root_wrote(
@@ -218,3 +220,23 @@ def test_a_file_s_rules_for_reading_older_classes_are_its_own_text_and_most_file
 def test_the_rule_written_for_a_foam_is_the_one_root_writes():
     with open_file(FOAM) as root_file:
         assert tuple(read_rules(root_file._source) or ()) == RULES["TFoam"]
+
+
+def _counted(body: bytes) -> bytes:
+    """A record with the byte count ROOT puts in front of it."""
+    return (0x40000000 | len(body)).to_bytes(4, "big") + body
+
+
+def test_a_collection_read_says_its_name_and_the_class_of_each_thing_it_held() -> None:
+    """A ``TObjArray`` laid out as ROOT does: an object, an empty slot, and another object
+    whose class is a reference to where the first one named it."""
+    plain = b"\x00\x01" + bytes(8)
+    head = b"\x00\x03" + plain + b"\x05slots" + (3).to_bytes(4, "big") + bytes(4)
+    first = _counted(b"\xff\xff\xff\xffTObject\0" + plain)
+    named = len(head) + 4 + 2  # past the byte count, and the two a reference is offset by
+    again = _counted((0x80000000 | named).to_bytes(4, "big") + plain)
+    held = Buffer(head + first + bytes(4) + again).objarray(
+        {"TObject": lambda inner: inner.take(10)}
+    )
+    assert (held.name, held.classes) == ("slots", ["TObject", "", "TObject"])
+    assert held == [plain, None, plain]

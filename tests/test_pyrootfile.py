@@ -218,3 +218,11 @@ def test_a_file_s_rules_for_reading_older_classes_are_its_own_text_and_most_file
 def test_the_rule_written_for_a_foam_is_the_one_root_writes():
     with open_file(FOAM) as root_file:
         assert tuple(read_rules(root_file._source) or ()) == RULES["TFoam"]
+
+
+def test_a_histogram_stack_keeps_its_list_and_axis_histogram_separate() -> None:
+    checksum, version, members = INFOS["THStack"]
+    assert (checksum, version) == (0x725E8515, 2)
+    assert [member[1] for member in members] == [
+        "TNamed", "fHists", "fHistogram", "fMaximum", "fMinimum"
+    ]

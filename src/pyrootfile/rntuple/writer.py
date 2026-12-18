@@ -20,9 +20,9 @@ outer collection's offset column says where each entry's items end, the one
 under it where those items' own items end, and so on down to a column of the
 leaves. A class is a :class:`RecordSpec` - the class's name, and a field of its
 own for every member the class's dictionary declares, the record itself having
-no column - which is how ROOT writes one. Anything else - variants,
-collections of strings - is refused by name, on the principle the rest of the
-writer keeps: a file ROOT misreads is worse than an error message.
+no column. A :class:`VariantSpec` stores a switch and the dense values of each
+alternative. Optional fields and unique pointers use a collection of at most
+one value per entry.
 
 Entries gather in memory a cluster at a time, and a cluster is written once
 it holds ``cluster_size`` bytes of values, so an RNTuple far larger than
@@ -41,6 +41,7 @@ import numpy as np
 
 from .checksum import checksum as checksum
 from .columns import ENCODINGS as ENCODINGS
+from .columns import SWITCH as SWITCH
 from .columns import Encoding as Encoding
 from .columns import element_bytes as element_bytes
 from .columns import encode as encode
@@ -54,6 +55,7 @@ from .envelope import Link as Link
 from .envelope import envelope as envelope
 from .errors import UnsupportedFeatureError as UnsupportedFeatureError
 from .fields import FUNDAMENTALS as FUNDAMENTALS
+from .fields import OPTIONALS as OPTIONALS
 from .jagged import Jagged as Jagged
 from .schema import (
     ATTRIBUTE_SCHEMA as ATTRIBUTE_SCHEMA,
@@ -79,6 +81,7 @@ from .schema import (
 from .schema import (
     TYPE_CHECKSUM as TYPE_CHECKSUM,
 )
+from .schema import VARIANT as VARIANT
 from .schema import (
     AttributeSet as AttributeSet,
 )
@@ -138,6 +141,7 @@ __all__ = [
     "CollectionSpec",
     "LowPrecisionSpec",
     "RecordSpec",
+    "VariantSpec",
     "spec_of",
     "CLUSTER_BYTES",
     "PAGE_BYTES",
@@ -406,6 +410,68 @@ class _Writer:
         raise NotImplementedError
 
 
+class VariantSpec:
+    """The alternative declarations of a variant, in C++ template argument order.
+
+    Entries are (zero-based alternative, value) pairs or None for a valueless
+    variant. An explicit tag preserves alternatives of identical types.
+    """
+
+    def __init__(self, *alternatives: Any) -> None:
+        if not alternatives:
+            raise ValueError("A variant requires at least one alternative.")
+        self.alternatives = alternatives
+
+
+class _Variant(_Writer):
+    """Keep one cluster-relative index per alternative, even across extend calls."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.choices: list[_Writer] = []
+        self._counts: list[int] = []
+
+    def prepare(self, values: Any) -> Any:
+        tags = []
+        groups: list[list[Any]] = [[] for _ in self.choices]
+        for value in values:
+            if value is None:
+                tags.append(0)
+                continue
+            index, item = value
+            if not isinstance(index, (int, np.integer)) or not 0 <= index < len(groups):
+                raise ValueError(f"Invalid alternative {index!r} for variant {self.name!r}.")
+            tags.append(int(index) + 1)
+            groups[index].append(item)
+        tag = np.asarray(tags, dtype=np.uint32)
+        children = [(np.flatnonzero(tag == i + 1), writer.prepare(groups[i]))
+                    for i, writer in enumerate(self.choices)]
+        return tag, children
+
+    def length(self, prepared: Any) -> int:
+        return len(prepared[0])
+
+    def sizes(self, prepared: Any) -> np.ndarray[Any, Any]:
+        sizes = np.full(self.length(prepared), SWITCH.itemsize, np.int64)
+        for writer, (positions, items) in zip(self.choices, prepared[1], strict=True):
+            sizes[positions] += writer.sizes(items)
+        return sizes
+
+    def put(self, prepared: Any, a: int, b: int) -> None:
+        if not self.outs[0].count:
+            self._counts = [0] * len(self.choices)
+        switch = np.zeros(b - a, SWITCH)
+        switch["tag"] = prepared[0][a:b]
+        for i, (positions, items) in enumerate(prepared[1]):
+            lo, hi = map(int, np.searchsorted(positions, [a, b]))
+            if hi > lo:
+                begin = self._counts[i]
+                self._counts[i] += hi - lo
+                switch["index"][positions[lo:hi] - a] = np.arange(begin, self._counts[i])
+                self.choices[i].put(items, lo, hi)
+        self.outs[0].add(switch)
+
+
 class _Record(_Writer):
     """A class: no column of its own, and one field per member the class declares.
 
@@ -607,6 +673,13 @@ class _Collection(_Writer):
         assert self.item is not None
         self.outs[0].add(np.diff(offsets[a : b + 1]))
         self.item.put(items, int(offsets[a]), int(offsets[b]))
+
+
+class _Nullable(_Collection):
+    """Optional and owning pointer fields store zero or one item per entry."""
+
+    def prepare(self, values: Any) -> Any:
+        return super().prepare([] if value is None else [value] for value in values)
 
 
 def _row_items(name: str, row: Any) -> list[Any]:
@@ -1194,8 +1267,16 @@ class WritableRNTuple:
         cluster_size: int = CLUSTER_BYTES,
         page_size: int = PAGE_BYTES,
         description: str = "",
+        *,
+        page_checksums: bool = True,
+        merge_pages: bool = False,
+        allow_empty: bool = False,
     ) -> None:
-        _check_setup(name, fields, cluster_size, page_size)
+        _check_setup(name, fields, cluster_size, page_size, allow_empty)
+        if merge_pages and not page_checksums:
+            raise ValueError("Same-page merging requires page checksums.")
+        self._checksum_bytes = 8 if page_checksums else 0
+        self._merge_pages = merge_pages
         self._file = file
         self._cycle = cycle
         self.name = name
@@ -1330,6 +1411,8 @@ class WritableRNTuple:
         return id
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
+        if isinstance(spec, VariantSpec):
+            return self._variant(name, spec, parent)
         if isinstance(spec, RecordSpec):
             return self._record(name, spec, parent)
         if isinstance(spec, ArraySpec):
@@ -1340,6 +1423,19 @@ class WritableRNTuple:
             return self._precision(name, spec, parent)
         made = self._leaf(name, spec, parent)
         return made if made is not None else self._rows(name, spec, parent)
+
+    def _variant(self, name: str, spec: VariantSpec, parent: int | None) -> _Writer:
+        writer = _Variant(name)
+        under = self._add(name, "", VARIANT, ["Switch"], writer, parent)
+        names = []
+        for i, declaration in enumerate(spec.alternatives):
+            index = len(self._schema.fields)
+            choice = self._declare(f"_{i}", declaration, under)
+            names.append(self._schema.fields[index].type)
+            writer.choices.append(choice)
+            writer.outs.extend(choice.outs)
+        self._schema.fields[under].type = f"std::variant<{','.join(names)}>"
+        return writer
 
     def _array(self, name: str, spec: ArraySpec, parent: int | None) -> _Writer:
         """A fixed-size ``std::array<T, N>``: repetitive field with one item subfield ``_0``."""
@@ -1359,6 +1455,10 @@ class WritableRNTuple:
     def _leaf(self, name: str, spec: Any, parent: int | None) -> _Writer | None:
         """A field of one value - a string, a bitset, or a number - or ``None`` if it is
         a vector, whose items are fields of their own one level down."""
+        if isinstance(spec, str) and spec == "std::byte":
+            byte = _Scalar(name, np.dtype("uint8"))
+            self._add(name, spec, LEAF, ["Byte"], byte, parent)
+            return byte
         if spec is str or spec in ("std::string", "string"):
             writer = _Text(name)
             self._add(name, "std::string", LEAF, [self._index(), "Char"], writer, parent)
@@ -1398,7 +1498,8 @@ class WritableRNTuple:
         vector, or for a map the ``std::pair`` record of the key and the value - so
         that a collection of collections nests as ROOT nests it.
         """
-        writer = _Collection(name, spec.keyed)
+        cls = _Nullable if spec.cxx.startswith(OPTIONALS) else _Collection
+        writer = cls(name, spec.keyed)
         under = self._add(name, spec.cxx, COLLECTION, [self._index()], writer, parent)
         writer.item = self._declare("_0", spec.item, under)
         writer.outs.extend(writer.item.outs)
@@ -1485,7 +1586,10 @@ class WritableRNTuple:
 
         >>> ntuple.fill(n=2, pt=[10.5, 3.25], name="first")   # doctest: +SKIP
         """
-        self.extend({name: [value] for name, value in values.items()})
+        if not self._writers:
+            self.extend([values])
+        else:
+            self.extend({name: [value] for name, value in values.items()})
 
     def commit_cluster(self) -> None:
         """End the cluster here, as ROOT's ``CommitCluster`` does: the entries added since the
@@ -1506,9 +1610,13 @@ class WritableRNTuple:
         of field to value. Either way a batch that does not fit is refused
         whole, and nothing of it is kept.
         """
-        if not isinstance(rows, Mapping):
-            rows = self._columns_of(list(rows))
         self._require_open()
+        if not isinstance(rows, Mapping):
+            batch = list(rows)
+            rows = self._columns_of(batch)
+            if not self._writers:
+                self._take(len(batch), 0)
+                return
         self._require_fields(rows)
         prepared = {name: writer.prepare(rows[name]) for name, writer in self._writers.items()}
         count = self._count(prepared)
@@ -1538,7 +1646,7 @@ class WritableRNTuple:
                 f"({', '.join(f'{name}: {count}' for name, count in counts.items())}); an "
                 f"RNTuple whose fields disagree about that is one nothing can read"
             )
-        return next(iter(counts.values()))
+        return next(iter(counts.values()), 0)
 
     def _take(self, entries: int, size: int) -> None:
         self._entries += entries
@@ -1584,7 +1692,8 @@ class WritableRNTuple:
             out.first += len(values)
         places = iter(self._cluster_blob([page for *_, pages in sealed for _, page in pages]))
         for out, first, pages in sealed:
-            where = [(count, len(page) - 8, next(places)) for count, page in pages]
+            where = [(count, len(page) - self._checksum_bytes, next(places))
+                     for count, page in pages]
             out.pages.append((first, where))
         self._clusters.append((self._entries - self._gathered, self._gathered))
         self._gathered, self._bytes = 0, 0
@@ -1598,15 +1707,22 @@ class WritableRNTuple:
         for start in range(0, len(values), per):
             chunk = values[start : start + per]
             raw = self._squeezed(encode(out.kind, chunk, column.bits, column.low, column.high))
-            pages.append((len(chunk), raw + checksum(raw).to_bytes(8, "little")))
+            if self._checksum_bytes:
+                raw += checksum(raw).to_bytes(8, "little")
+            pages.append((len(chunk), raw))
         return pages
 
     def _cluster_blob(self, pages: list[bytes]) -> list[int]:
         """One unlisted blob holding ``pages`` end to end; where each page starts."""
         if not pages:
             return []
-        start = self._blob(b"".join(pages))
-        return [start + int(at) for at in np.cumsum([0] + [len(page) for page in pages[:-1]])]
+        stored = list(dict.fromkeys(pages)) if self._merge_pages else pages
+        start = self._blob(b"".join(stored))
+        offsets = [start + int(at) for at in np.cumsum([0] + [len(page) for page in stored[:-1]])]
+        if not self._merge_pages:
+            return offsets
+        positions = dict(zip(stored, offsets, strict=True))
+        return [positions[page] for page in pages]
 
     def _squeezed(self, raw: bytes) -> bytes:
         """``raw`` compressed with the file's algorithm, when that makes it smaller."""
@@ -1695,7 +1811,7 @@ class WritableRNTuple:
     def _column_pages(self, out: Builder, first: int, pages: list[tuple[int, int, int]]) -> None:
         mark = out.list(len(pages))
         for count, size, offset in pages:
-            out.pack("i", -count)  # negative: a checksum follows the page
+            out.pack("i", -count if self._checksum_bytes else count)
             out.locator(size, offset)
         out.pack("qI", first, self._file._codes)
         out.close(mark)
@@ -1712,9 +1828,11 @@ def write_table(file: WritableDirectory, name: str, table: dict[str, Any] | None
     file.rntuple(name, fields).extend(table)
 
 
-def _check_setup(name: str, fields: Any, cluster_size: Any, page_size: Any) -> None:
+def _check_setup(
+    name: str, fields: Any, cluster_size: Any, page_size: Any, allow_empty: bool = False
+) -> None:
     _check_name(name, "RNTuple")
-    if not isinstance(fields, Mapping) or not fields:
+    if not isinstance(fields, Mapping) or (not fields and not allow_empty):
         raise ValueError(
             f"the fields of {name!r} are {fields!r}; an RNTuple is declared with a "
             f"mapping of field name to type, as in {{'pt': float}}, and needs at least one"

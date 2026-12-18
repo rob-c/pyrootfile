@@ -390,6 +390,9 @@ class Variant(Node):
             chosen = np.flatnonzero(switch["tag"] == tag)
             if len(chosen):
                 self._place(out, store, cluster, node, chosen, switch["index"][chosen])
+                if store.tagged:
+                    for index in chosen:
+                        out[index] = (tag - 1, out[index])
         return out
 
     @staticmethod

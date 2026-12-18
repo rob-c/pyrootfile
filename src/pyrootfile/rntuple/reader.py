@@ -18,6 +18,7 @@ of the libraries :mod:`pyntuple.convert` hands tables to.
 
 from __future__ import annotations
 
+import copy
 import html
 from collections import OrderedDict as OrderedDict
 from collections.abc import Iterator as Iterator
@@ -114,7 +115,7 @@ class Store:
     the last few decoded pages are kept.
     """
 
-    __slots__ = ("source", "schema", "anchor", "groups", "_lists", "_pages")
+    __slots__ = ("source", "schema", "anchor", "groups", "_lists", "_pages", "tagged")
 
     def __init__(
         self, source: SourceLike, schema: Schema, anchor: Anchor, groups: list[Group]
@@ -123,8 +124,9 @@ class Store:
         self.schema = schema
         self.anchor = anchor
         self.groups = groups
+        self.tagged = False
         self._lists: dict[int, list[Cluster]] = {}
-        self._pages: OrderedDict[tuple[int, int], np.ndarray[Any, Any]] = OrderedDict()
+        self._pages: OrderedDict[tuple[int, int, int], np.ndarray[Any, Any]] = OrderedDict()
 
     def clusters(self, group: int) -> list[Cluster]:
         """The clusters of one group, reading its page list the first time."""
@@ -204,7 +206,7 @@ class Store:
 
     def _page(self, column: Column, pages: Pages, index: int) -> np.ndarray[Any, Any]:
         """One page, decoded - from the cache when it was decoded lately."""
-        key = (pages.offsets[index], column.id)
+        key = (pages.offsets[index], column.id, pages.counts[index])
         cached = self._pages.get(key)
         if cached is not None:
             self._pages.move_to_end(key)
@@ -265,15 +267,21 @@ class RField:
         """Whether this reads as :class:`~pyntuple.jagged.Jagged`, rows of numbers."""
         return self.node.jagged
 
-    def array(self, entry_start: int = 0, entry_stop: int | None = None) -> Any:
+    def array(
+        self, entry_start: int = 0, entry_stop: int | None = None, *, tagged: bool = False
+    ) -> Any:
         """The values for a range of entries, reading only the clusters they are in.
 
         A number per entry comes back as a NumPy array, a fixed-size array of
         them as a two-dimensional one, a collection of numbers as
         :class:`~pyntuple.jagged.Jagged`, and anything else as a list with one
-        Python value per entry.
+        Python value per entry. With tagged=True, each active variant returns
+        its zero-based alternative index alongside its value.
         """
         store = self._ntuple._store
+        if tagged:
+            store = copy.copy(store)
+            store.tagged = True
         start, stop = _bounds(self._ntuple.num_entries, entry_start, entry_stop)
         pieces = []
         for cluster in store.covering(start, stop):

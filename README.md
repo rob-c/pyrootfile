@@ -19,3 +19,19 @@ with pyrootfile.open_file("data.root") as f:
     raw_bytes = f.raw(f.keys()[0])
     streamers = f.streamers()
 ```
+
+## RNTuple fields and page options
+
+Use `VariantSpec(np.int32, str)` from `pyrootfile.rntuple.writer` to declare a
+variant. Write `(0, 42)`, `(1, "text")` or `None` for a valueless entry.
+`field.array(tagged=True)` preserves the zero-based index at every nesting
+level. The default read returns the selected values.
+
+`CollectionSpec("std::optional<float>", np.float32)` and
+`CollectionSpec("std::unique_ptr<float>", np.float32)` each accept a value
+or `None`. Use `"std::byte"` for the native byte field.
+
+`WritableRNTuple` accepts `merge_pages=True` to share identical encoded pages
+within a cluster. This requires page checksums, enabled by default. With
+`page_checksums=False`, pages omit their trailers. Use `allow_empty=True` to
+count entries in a schema without fields.

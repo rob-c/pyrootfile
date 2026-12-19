@@ -759,11 +759,11 @@ class Catalogue:
 
     def content_type(self, content: Spelled) -> int:
         """What a container's ``ctype`` says it holds: a number's type, or an object."""
-        basic = self.basic(content) if not content.stars else None
+        basic = self.basic(content)
         if basic is not None:
-            return basic[0]
+            return basic[0] + (OFFSET_P if content.stars else 0)
         if content.stars:
-            if content.name not in ("string", "TString"):
+            if content.name not in STL_KINDS and content.name not in ("string", "TString"):
                 self._require(content.name)
             return OBJECT_P
         if content.name not in STL_KINDS and content.name not in ("string", "TString"):

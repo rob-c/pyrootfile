@@ -23,3 +23,16 @@ def test_a_tobject_and_a_tnamed_member_have_streamer_types_of_their_own(
     described = {element[1]: (element[0], element[3], element[8]) for element in elements}
     assert described["one"] == ("TStreamerObject", alone, spelled)
     assert described["two"] == ("TStreamerObject", in_an_array, spelled)
+
+
+@pytest.mark.parametrize(
+    ("spelling", "code"), [("int*", 43), ("double*", 48), ("list<double>*", 63), ("int", 3)]
+)
+def test_a_pointer_element_keeps_the_collection_kind_and_describes_its_pointee(
+    spelling: str, code: int
+) -> None:
+    """A pointer element changes GetCtype, not GetSTLtype, in ROOT 6.40."""
+    field = Field("values", f"vector<{spelling}>", "", ())
+    holder = Declaration("Holder", 1, True, (), (field,), False)
+    info = Catalogue({"Holder": holder}).info("Holder")
+    assert info[2][0][9] == (1, code)

@@ -115,3 +115,28 @@ def test_streamer_fields_preserve_object_bytes_and_the_footer_metadata():
     assert values[0].infos == (b"\x88\x00",)
     assert tree["obj"].node.field.type_version == 2
     assert tree["obj"].node.field.checksum == 1234
+
+
+def test_a_wrapper_retains_its_type_while_the_child_holds_the_values():
+    from pyrootfile.rntuple.schema import LEAF
+    from pyrootfile.rntuple.writer import WrapperSpec
+
+    file = Memory()
+    fields = {
+        "count": WrapperSpec("std::atomic<std::int32_t>", np.int32),
+        "colour": WrapperSpec("Colour", np.uint8, "value", (1, 77)),
+    }
+    writer = WritableRNTuple(file, "events", fields, 1, cluster_size=1)
+    writer.extend({"count": [-2, 0, 7], "colour": [0, 3, 5]})
+    tree = file.reopen(writer)
+    count = tree["count"].node
+    assert count.field.type == "std::atomic<std::int32_t>"
+    assert count.field.role == LEAF and not count.field.columns
+    assert count.inner.field.name == "_0" and count.inner.field.type == "std::int32_t"
+    assert tree["count"].array().tolist() == [-2, 0, 7]
+    colour = tree["colour"].node
+    assert (colour.field.type_version, colour.field.checksum) == (1, 77)
+    assert colour.inner.field.name == "value"
+    assert tree["colour"].array().tolist() == [0, 3, 5]
+    with pytest.raises(ValueError, match="name"):
+        WrapperSpec("Bad", np.int32, "bad.name")

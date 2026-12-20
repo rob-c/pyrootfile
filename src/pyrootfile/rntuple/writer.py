@@ -144,6 +144,7 @@ __all__ = [
     "RecordSpec",
     "StreamerSpec",
     "VariantSpec",
+    "WrapperSpec",
     "spec_of",
     "CLUSTER_BYTES",
     "PAGE_BYTES",
@@ -594,6 +595,25 @@ class _Rows(_Writer):
             out.add(np.diff(level[lo : hi + 1]))
             lo, hi = int(level[lo]), int(level[hi])
         self.outs[-1].add(content[lo:hi])
+
+
+class WrapperSpec:
+    """A leaf whose value is stored in a child field, as for std::atomic and enums.
+
+    The wrapper owns no columns. Its C++ type, optional class stamp and the
+    child's field name must survive even when the child holds a plain number.
+    """
+
+    __slots__ = ("cxx", "item", "member", "stamp")
+
+    def __init__(
+        self, cxx: str, item: Any, member: str = "_0", stamp: tuple[int, int] | None = None
+    ) -> None:
+        _check_name(member, "field")
+        self.cxx = cxx
+        self.item = item
+        self.member = member
+        self.stamp = stamp
 
 
 class StreamerSpec:
@@ -1437,6 +1457,8 @@ class WritableRNTuple:
         return id
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
+        if isinstance(spec, WrapperSpec):
+            return self._wrapped(name, spec, parent)
         if isinstance(spec, StreamerSpec):
             return self._streamed(name, spec, parent)
         if isinstance(spec, VariantSpec):
@@ -1451,6 +1473,15 @@ class WritableRNTuple:
             return self._precision(name, spec, parent)
         made = self._leaf(name, spec, parent)
         return made if made is not None else self._rows(name, spec, parent)
+
+    def _wrapped(self, name: str, spec: WrapperSpec, parent: int | None) -> _Writer:
+        """Delegate value conversion and cluster accounting to the only child."""
+        index = self._add(name, spec.cxx, LEAF, [], _Writer(name), parent)
+        if spec.stamp is not None:
+            field = self._schema.fields[index]
+            field.type_version, field.checksum = spec.stamp
+            field.flags |= TYPE_CHECKSUM
+        return self._declare(spec.member, spec.item, index)
 
     def _streamed(self, name: str, spec: StreamerSpec, parent: int | None) -> _Writer:
         writer = _Streamed(name)

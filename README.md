@@ -42,3 +42,10 @@ one bytes object per entry and append the corresponding type information
 to the writer's `extra_type_info` as `(0, 0, "", serialised_list)`.
 The reader hands back the bytes with the shared metadata in `.infos`.
 The host dictionary layer interprets the class members.
+
+For a type such as `std::atomic<std::int32_t>` whose value lives in one
+child field, use `WrapperSpec("std::atomic<std::int32_t>", np.int32)` from
+`pyrootfile.rntuple.writer`. Pass ordinary integers when filling the field.
+The outer leaf keeps the C++ type and the child stores the values. The
+optional `member` and `stamp` arguments preserve the child name and the
+version and checksum of a wrapped type.

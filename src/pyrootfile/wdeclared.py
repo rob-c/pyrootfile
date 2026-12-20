@@ -101,6 +101,8 @@ class Field(NamedTuple):
     spelled: str
     comment: str
     dims: tuple[Any, ...]
+    #: Smart pointers have a different in-memory type from their streamer element.
+    checksum_type: str = ""
 
 
 class Declaration(NamedTuple):
@@ -384,7 +386,8 @@ class Catalogue:
             elements = self._elements(declared)
         finally:
             self._building.discard(name)
-        made = (checksum(name, elements), declared.version, elements)
+        types = {f.name: f.checksum_type for f in declared.fields if f.checksum_type}
+        made = (checksum(name, elements, types), declared.version, elements)
         self.infos[name] = made
         return made
 

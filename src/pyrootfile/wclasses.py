@@ -102,7 +102,9 @@ class Layout(NamedTuple):
         )  # fmt: skip
 
 
-def checksum(name: str, elements: tuple[Element, ...]) -> int:
+def checksum(
+    name: str, elements: tuple[Element, ...], declared: dict[str, str] | None = None
+) -> int:
     """``TClass::GetCheckSum`` over a class's streamer elements."""
     found = _mixed(0, name)
     for kind, member, title, stype, _size, _length, dims, maxima, typename, _extra in elements:
@@ -111,6 +113,8 @@ def checksum(name: str, elements: tuple[Element, ...]) -> int:
             continue
         if stype == 3 and typename not in INTEGERS:  # an enum counts once more before it
             found = (found * 3 + 1) & 0xFFFFFFFF
+        if declared:
+            typename = declared.get(member, typename)
         found = _mixed(_mixed(found, member), typename)
         for dimension in maxima[:dims]:
             found = (found * 3 + dimension) & 0xFFFFFFFF

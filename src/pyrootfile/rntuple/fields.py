@@ -22,6 +22,7 @@ between the columns NumPy holds and the ones it cannot.
 
 from __future__ import annotations
 
+import itertools
 from typing import TYPE_CHECKING as TYPE_CHECKING
 from typing import Any as Any
 
@@ -189,6 +190,34 @@ class String(Node):
             raw[start:stop].decode("utf-8", "surrogateescape")
             for start, stop in zip(offsets[:-1].tolist(), offsets[1:].tolist(), strict=False)
         ]
+
+
+class StreamedRecord(bytes):
+    """One binary object, with the immutable type descriptions shared by its field."""
+
+    infos: tuple[bytes, ...]
+
+
+class Streamer(Node):
+    """The index column counts bytes from the start of the current cluster."""
+
+    def __init__(self, field: Field, multiplicity: int, infos: tuple[bytes, ...]) -> None:
+        super().__init__(field, multiplicity)
+        self.infos = infos
+
+    @property
+    def typename(self) -> str:
+        return "bytes"
+
+    def read(self, store: Store, cluster: Cluster | None, lo: int, hi: int) -> Any:
+        begin, offsets = self.bounds(store, cluster, lo, hi)
+        raw = self.column(store, cluster, 1, begin, begin + int(offsets[-1]))
+        result = []
+        for start, stop in itertools.pairwise(offsets):
+            item = StreamedRecord(raw[start:stop].tobytes())
+            item.infos = self.infos
+            result.append(item)
+        return result
 
 
 class Cardinality(Node):
@@ -441,9 +470,16 @@ def build(schema: Schema, field: Field, multiplicity: int = 1) -> Node:
 def _node(schema: Schema, field: Field, multiplicity: int) -> Node:
     _check_columns(schema, field)
     if field.role == STREAMER:
+        infos = tuple(raw for kind, _, _, raw in schema.extra_type_info if kind == 0)
+        if infos and field.columns and all(
+            len(rep) == 2 and ENCODINGS[schema.columns[rep[0]].type].index
+            and ENCODINGS[schema.columns[rep[1]].type].name == "Byte"
+            for rep in field.columns
+        ):
+            return Streamer(field, multiplicity, infos)
         raise _Refusal(
-            f"a {field.type} that the ROOT streamer wrote whole, which is its own "
-            f"format inside the RNTuple and not one this reader unpacks"
+            f"a {field.type} that the ROOT streamer wrote whole, which needs "
+            f"its type information and a pair of index and byte columns"
         )
     if field.flags & REPETITIVE:
         return _repetitive(schema, field, multiplicity)

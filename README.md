@@ -35,3 +35,10 @@ or `None`. Use `"std::byte"` for the native byte field.
 within a cluster. This requires page checksums, enabled by default. With
 `page_checksums=False`, pages omit their trailers. Use `allow_empty=True` to
 count entries in a schema without fields.
+
+For a record serialised by a class streamer, declare the field with
+`pyrootfile.rntuple.writer.StreamerSpec(cxx, (version, checksum))`. Supply
+one bytes object per entry and append the corresponding type information
+to the writer's `extra_type_info` as `(0, 0, "", serialised_list)`.
+The reader hands back the bytes with the shared metadata in `.infos`.
+The host dictionary layer interprets the class members.

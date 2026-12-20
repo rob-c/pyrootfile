@@ -78,6 +78,7 @@ from .schema import (
 from .schema import (
     REPETITIVE as REPETITIVE,
 )
+from .schema import STREAMER as STREAMER
 from .schema import (
     TYPE_CHECKSUM as TYPE_CHECKSUM,
 )
@@ -141,6 +142,7 @@ __all__ = [
     "CollectionSpec",
     "LowPrecisionSpec",
     "RecordSpec",
+    "StreamerSpec",
     "VariantSpec",
     "spec_of",
     "CLUSTER_BYTES",
@@ -592,6 +594,28 @@ class _Rows(_Writer):
             out.add(np.diff(level[lo : hi + 1]))
             lo, hi = int(level[lo]), int(level[hi])
         self.outs[-1].add(content[lo:hi])
+
+
+class StreamerSpec:
+    """An opaque object record per entry, accompanied by the file's extra type information."""
+
+    def __init__(self, cxx: str, stamp: tuple[int, int] | None = None) -> None:
+        self.cxx = cxx
+        self.stamp = stamp
+
+
+class _Streamed(_Rows):
+    """Object bytes are unsigned and must never be re-encoded as text."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name, np.dtype("uint8"))
+
+    def prepare(self, values: Any) -> Any:
+        raw = list(values)
+        if not all(isinstance(value, bytes) for value in raw):
+            raise ValueError(f"Streamed field {self.name!r} requires bytes for every entry.")
+        content, offsets = _strings(self.name, raw)
+        return content.view(np.uint8), [offsets]
 
 
 class _Text(_Rows):
@@ -1284,6 +1308,8 @@ class WritableRNTuple:
         self._page_size = page_size
         self._split = file._codes != 0
         self._schema = Schema(name, description, WRITER)
+        #: Footer metadata can include classes first encountered while filling.
+        self.extra_type_info: list[tuple[int, int, str, bytes]] = []
         self._writers: dict[str, _Writer] = {}
         for field, spec in fields.items():
             _check_name(field, "field")
@@ -1411,6 +1437,8 @@ class WritableRNTuple:
         return id
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
+        if isinstance(spec, StreamerSpec):
+            return self._streamed(name, spec, parent)
         if isinstance(spec, VariantSpec):
             return self._variant(name, spec, parent)
         if isinstance(spec, RecordSpec):
@@ -1423,6 +1451,15 @@ class WritableRNTuple:
             return self._precision(name, spec, parent)
         made = self._leaf(name, spec, parent)
         return made if made is not None else self._rows(name, spec, parent)
+
+    def _streamed(self, name: str, spec: StreamerSpec, parent: int | None) -> _Writer:
+        writer = _Streamed(name)
+        index = self._add(name, spec.cxx, STREAMER, [self._index(), "Byte"], writer, parent)
+        if spec.stamp is not None:
+            field = self._schema.fields[index]
+            field.type_version, field.checksum = spec.stamp
+            field.flags |= TYPE_CHECKSUM
+        return writer
 
     def _variant(self, name: str, spec: VariantSpec, parent: int | None) -> _Writer:
         writer = _Variant(name)
@@ -1776,7 +1813,7 @@ class WritableRNTuple:
         out = Builder()
         out.pack("QQ", 0, header_sum)
         extension = out.record()
-        write_description(out, None)  # the schema did not grow after the header
+        write_description(out, None, self.extra_type_info)
         out.close(extension)
         groups = out.list(1 if self._clusters else 0)
         if self._clusters:

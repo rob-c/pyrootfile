@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pyrootfile.rntuple.reader import RNTuple
-from pyrootfile.rntuple.writer import CollectionSpec, VariantSpec, WritableRNTuple
+from pyrootfile.rntuple.writer import CollectionSpec, StreamerSpec, VariantSpec, WritableRNTuple
 
 
 class Memory:
@@ -95,3 +95,23 @@ def test_entries_without_fields_can_be_counted_explicitly():
     writer.extend([{}, {}])
     writer.extend({})
     assert len(file.reopen(writer)) == 3
+
+
+def test_streamer_fields_preserve_object_bytes_and_the_footer_metadata():
+    file = Memory()
+    writer = WritableRNTuple(file, "t", {"obj": StreamerSpec("Point", (2, 1234))}, 1)
+    with pytest.raises(ValueError, match="requires bytes"):
+        writer.extend({"obj": ["text"]})
+    writer.extend({"obj": [b"", b"\xff\x00"]})
+    writer.commit_cluster()
+    writer.fill(obj=b"abc")
+    writer.extra_type_info.extend([(0, 0, "", b"\x88\x00"), (4, 1, "Other", b"x")])
+    tree = file.reopen(writer)
+    assert tree._store.schema.extra_type_info == writer.extra_type_info
+    values = tree["obj"].array()
+    assert values == [b"", b"\xff\x00", b"abc"]
+    assert tree["obj"].array(1, 3) == values[1:]
+    assert tree["obj"].array(0, 0) == []
+    assert values[0].infos == (b"\x88\x00",)
+    assert tree["obj"].node.field.type_version == 2
+    assert tree["obj"].node.field.checksum == 1234

@@ -123,7 +123,8 @@ class Column:
 class Schema:
     """The fields and columns, in the order the file numbers them."""
 
-    __slots__ = ("name", "description", "writer", "fields", "columns", "aliases", "attributes")
+    __slots__ = ("name", "description", "writer", "fields", "columns", "aliases",
+                 "attributes", "extra_type_info")
 
     def __init__(self, name: str, description: str, writer: str) -> None:
         self.name = name
@@ -135,6 +136,8 @@ class Schema:
         self.aliases: list[tuple[int, int]] = []
         #: The attribute sets the footer links, in its order.
         self.attributes: list[AttributeSet] = []
+        #: Content id, class version, class name and opaque binary type description.
+        self.extra_type_info: list[tuple[int, int, str, bytes]] = []
 
     def link(self) -> None:
         """Fill in the child and column lists the serialized order leaves implicit."""
@@ -171,7 +174,11 @@ def read_description(cursor: Cursor, schema: Schema) -> None:
     _each(cursor, lambda: schema.fields.append(_field(cursor, len(schema.fields))))
     _each(cursor, lambda: schema.columns.append(_column(cursor, len(schema.columns))))
     _each(cursor, lambda: schema.aliases.append((cursor.u32(), cursor.u32())))
-    _each(cursor, lambda: None)  # extra type information, for streamer fields only
+    _each(cursor, lambda: schema.extra_type_info.append(_type_info(cursor)))
+
+
+def _type_info(cursor: Cursor) -> tuple[int, int, str, bytes]:
+    return cursor.u32(), cursor.u32(), cursor.string(), cursor.take(cursor.u32())
 
 
 def _each(cursor: Cursor, read: Any) -> None:
@@ -361,16 +368,28 @@ def _pages(cursor: Cursor) -> Pages:
     return pages
 
 
-def write_description(out: Builder, schema: Schema | None) -> None:
+def write_description(out: Builder, schema: Schema | None,
+                      extra: list[tuple[int, int, str, bytes]] | None = None) -> None:
     """The four lists of a schema description - all of ``schema``, or nothing."""
     if schema is None:
-        for _ in range(4):
+        for _ in range(3):
             out.empty_list()
+        _write_each(out, extra or [], _write_type_info)
         return
     _write_each(out, schema.fields, _write_field)
     _write_each(out, schema.columns, _write_column)
     _write_each(out, schema.aliases, _write_alias)
-    out.empty_list()  # no extra type information: nothing is streamed
+    _write_each(out, schema.extra_type_info, _write_type_info)
+
+
+def _write_type_info(out: Builder, entry: tuple[int, int, str, bytes]) -> None:
+    record = out.record()
+    kind, version, name, content = entry
+    out.pack("II", kind, version)
+    out.string(name)
+    out.pack("I", len(content))
+    out.data += content
+    out.close(record)
 
 
 def _write_each(out: Builder, items: list[Any], write: Any) -> None:

@@ -350,9 +350,17 @@ def _low_precision(name: str, spec: LowPrecisionSpec) -> tuple[np.dtype[Any], st
     return dtype, LOW_PRECISION[spec.encoding]
 
 
-def _vector(dtype: np.dtype[Any], depth: int) -> str:
+def _innermost_spelling(spec: Any) -> str | None:
+    """The innermost C++ spelling of a nested vector declaration, if given as a string."""
+    item: Any = spec
+    while (inner := _vector_item(item)) is not None:
+        item = inner
+    return item if isinstance(item, str) else None
+
+
+def _vector(dtype: np.dtype[Any], depth: int, base: str | None = None) -> str:
     """The C++ name of a vector of ``dtype`` nested ``depth`` deep."""
-    name = CXX[dtype.name]
+    name = CXX[dtype.name] if base is None else base
     for _ in range(depth):
         name = f"std::vector<{name}>"
     return name
@@ -1523,6 +1531,10 @@ class WritableRNTuple:
     def _leaf(self, name: str, spec: Any, parent: int | None) -> _Writer | None:
         """A field of one value - a string, a bitset, or a number - or ``None`` if it is
         a vector, whose items are fields of their own one level down."""
+        if isinstance(spec, str) and spec == "char":
+            ch = _Scalar(name, np.dtype("int8"))
+            self._add(name, "char", LEAF, ["Char"], ch, parent)
+            return ch
         if isinstance(spec, str) and spec == "std::byte":
             byte = _Scalar(name, np.dtype("uint8"))
             self._add(name, spec, LEAF, ["Byte"], byte, parent)
@@ -1549,14 +1561,23 @@ class WritableRNTuple:
         assert found is not None, "a vector was asked for by a declaration that is none"
         dtype, depth = found
         precision = _innermost(spec)
+        is_char = _innermost_spelling(spec) == "char"
         writer = _Rows(name, dtype, depth, precision)
-        under = self._add(name, _vector(dtype, depth), COLLECTION, [self._index()], writer, parent)
+        base_cxx = "char" if is_char else CXX[dtype.name]
+        under = self._add(
+            name, _vector(dtype, depth, base_cxx), COLLECTION, [self._index()], writer, parent
+        )
         for level in range(depth - 1, 0, -1):
             under = self._add(
-                "_0", _vector(dtype, level), COLLECTION, [self._index()], writer, under
+                "_0", _vector(dtype, level, base_cxx), COLLECTION, [self._index()], writer, under
             )
-        kind = self._kind(dtype) if precision is None else _low_precision(name, precision)[1]
-        self._add("_0", CXX[dtype.name], LEAF, [kind], writer, under, precision=precision)
+        if precision is not None:
+            kind = _low_precision(name, precision)[1]
+        elif is_char:
+            kind = "Char"
+        else:
+            kind = self._kind(dtype)
+        self._add("_0", base_cxx, LEAF, [kind], writer, under, precision=precision)
         return writer
 
     def _collection(self, name: str, spec: CollectionSpec, parent: int | None) -> _Writer:

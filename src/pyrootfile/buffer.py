@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import datetime
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import cache
 from typing import Any
 
@@ -167,11 +167,16 @@ class Listed(list[Any]):
     options: list[str]
     #: The class each entry named itself as, ``""`` for a null or one pointed back at.
     classes: list[str]
+    #: The list's own name, empty for one given none.
+    name: str
 
-    def __init__(self, items: Any = (), options: Any = (), classes: Any = ()) -> None:
+    def __init__(
+        self, items: Any = (), options: Any = (), classes: Any = (), name: str = ""
+    ) -> None:
         super().__init__(items)
         self.options = list(options)
         self.classes = list(classes)
+        self.name = str(name)
 
 
 class Clones(list[Any]):
@@ -198,10 +203,27 @@ class Written(list[Any]):
 
     #: The name on file, empty for a collection written with none.
     name: str
+    #: The class each entry named itself as, ``""`` for an empty slot or one pointed back at.
+    classes: list[str]
 
-    def __init__(self, items: Any = (), name: str = "") -> None:
+    def __init__(self, items: Any = (), name: str = "", classes: Any = ()) -> None:
         super().__init__(items)
         self.name = str(name)
+        self.classes = list(classes)
+
+
+def _filling(held: str, fields: Any) -> list[tuple[str, Any]] | None:
+    """The members ``fields`` gives for ``held``, each read for one object after another."""
+    steps = fields(held) if fields is not None else None
+    return None if steps is None else [(label, _each(label, step)) for label, step in steps]
+
+
+def _each(label: str, step: Any) -> Any:
+    def fill(buf: Buffer, rows: list[Any]) -> None:
+        for row in rows:
+            row[label] = step(buf, row)
+
+    return fill
 
 
 class Buffer:
@@ -409,8 +431,19 @@ class Buffer:
         it was written in is known, and it is that file's records that name the process.
         """
         _version, unique, bits = self.scalars(_TOBJECT)
-        process = self.u16() if bits & IS_REFERENCED else None
+        process = self.process() if bits & IS_REFERENCED else None
         return unique, bits, process
+
+    def process(self) -> int:
+        """Which of the file's ``ProcessID`` records a reference, or an object one may point at,
+        was numbered by. Read by a name of its own because the number means something only in
+        the file it was written in: what copies the bytes to another has to change it."""
+        return self.u16()
+
+    def noted(self, what: str, read: Callable[[Buffer], Any]) -> Any:
+        """What ``read`` reads here, ``what`` saying what that is, for a buffer that keeps note
+        of what it meets on the way; this one does not."""
+        return read(self)
 
     def named(self) -> tuple[str, str]:
         """A ``TNamed``: the name and title every ROOT object carries."""
@@ -508,8 +541,7 @@ class Buffer:
                 f"a TList of version {version} is older than any that names itself"
             )
         self.tobject()
-        self.string()
-        items = Listed()
+        items = Listed(name=self.string())
         for _ in range(self.i32()):
             items.classes.append(self._next_class())
             items.append(self.any(classes))
@@ -542,11 +574,16 @@ class Buffer:
             self.tobject()
         name = self.string() if version > 1 else ""
         size, _low = self.i32(), self.i32()
-        items = [self.any(classes) for _ in range(size)]
+        items = Written((), name)
+        for _ in range(size):
+            items.classes.append(self._next_class())
+            items.append(self.any(classes))
         self.resume(end)
-        return Written(items, name)
+        return items
 
-    def clones(self, classes: dict[str, Any], fields: Any = None) -> list[Any]:
+    def clones(
+        self, classes: dict[str, Any], fields: Any = None, columns: Any = None
+    ) -> list[Any]:
         """A ``TClonesArray``: many objects of one class, the class written once.
 
         ROOT keeps a pool of objects of a single class and reuses it entry
@@ -559,7 +596,9 @@ class Buffer:
         - every object's first member, then every object's second - with no
         byte per slot, since an array written that way cannot have holes.
         ``fields`` is asked for the members of the held class, in order, when
-        the array turns out to be one of those.
+        the array turns out to be one of those. ``columns`` may be asked
+        instead: what it gives for each member reads that of every object at
+        once, as a container has to be, which has one record for them all.
         """
         version, end = self.header()
         bits = self.tobject()[1] if version > 2 else 0
@@ -568,21 +607,20 @@ class Buffer:
         held = self.string().partition(";")[0]  # the class, and the version of it
         count, _low = abs(self.i32()), self.i32()
         if bits & BYPASS_STREAMER and not bits & NO_MEMBER_WISE:
-            return Clones(self._memberwise_clones(held, count, end, fields), held)
+            fills = _filling(held, fields) if columns is None else columns(held)
+            return Clones(self._memberwise_clones(held, count, end, fills), held)
         return Clones(self._streamed_clones(held, count, end, classes), held)
 
-    def _memberwise_clones(self, held: str, count: int, end: int | None, fields: Any) -> list[Any]:
-        steps = fields(held) if fields is not None else None
-        if steps is None:
+    def _memberwise_clones(self, held: str, count: int, end: int | None, fills: Any) -> list[Any]:
+        if fills is None:
             raise _errors.unsupported_error(
                 f"a TClonesArray of {held} was written field by field, and this "
                 f"file's streamer information does not describe {held} well "
                 f"enough to read it that way"
             )
         rows: list[Any] = [{} for _ in range(count)]
-        for label, step in steps:
-            for row in rows:
-                row[label] = step(self, row)
+        for _label, fill in fills:
+            fill(self, rows)
         self._require_clone_end(held, count, end)
         self.resume(end)
         return rows

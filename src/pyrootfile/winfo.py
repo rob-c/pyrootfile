@@ -123,6 +123,7 @@ from __future__ import annotations
 
 from .winfo_drawn import DRAWN_INFOS
 from .winfo_geometry import GEOMETRY_INFOS
+from .winfo_values import VALUE_INFOS
 
 __all__ = [
     "ARRAY_LAYOUTS",
@@ -10795,3 +10796,4 @@ RULES: dict[str, tuple[str, ...]] = {
 
 INFOS.update(DRAWN_INFOS)
 INFOS.update(GEOMETRY_INFOS)
+INFOS.update(VALUE_INFOS)

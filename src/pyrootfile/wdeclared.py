@@ -93,6 +93,14 @@ STRING_SIZE, CONTAINER_SIZE, POINTER_SIZE = 24, 24, 8
 #: The five maximum indices of an element that is not an array.
 NO_DIMS = (0, 0, 0, 0, 0)
 
+#: How each string is described: its element's class, streamer type and type name, and the
+#: container and content a ``TStreamerSTL`` adds.
+_STRINGS: dict[str, tuple[str, int, str, tuple[object, ...]]] = {
+    "TString": ("TStreamerString", TSTRING, "TString", ()),
+    "string": ("TStreamerSTLstring", STL, "string", (STL_STRING, STL_STRING)),
+    "basic_string": ("TStreamerSTLstring", STL, "string", (STL_STRING, STL_STRING)),
+}
+
 
 class Field(NamedTuple):
     """One data member as declared: name, type as written, trailing comment, array lengths."""
@@ -495,10 +503,9 @@ class Catalogue:
         if found.name in STL_KINDS and found.args and not found.stars:
             spelled = streamer_name(found)
             made = self._container_of(Field(spelled, spelled, "", ()), found, ())
-            # ROOT gives such an element no type name of its own - ``ls()`` shows the container
-            # in the name column and computes the type name from it - and the checksum says
-            # so: with the name repeated as the type name it is not ``0x6ec7be1e``.
-            return (*made[:8], "", made[9])
+            # The name is the type name too, though the checksum counts it once. A file that
+            # leaves the type name out crashes ROOT, which looks the container up by it.
+            return made
         if not self.known(name):
             raise _errors.unsupported_error(
                 f"a class derives from {name}, which is neither a class the program declares "
@@ -650,25 +657,22 @@ class Catalogue:
 
         Without the array offset a ``TString name[N]`` would be described as the one string it
         is not, and ROOT reading the file back would take the twelve of the bigevent
-        roottest's ``Event::fNames`` for one string and lose the other eleven.
+        roottest's ``Event::fNames`` for one string and lose the other eleven. A
+        ``std::string name[N]`` is described the same way, as ``kSTL`` with the offset.
         """
         if found.stars:
             return None if field.dims else self._string_pointer(owner, field, found)
         dims = _dimensions(owner, field)
-        if found.name == "TString":
-            if dims:
-                length = _product(dims)
-                return ("TStreamerString", field.name, field.comment, TSTRING + OFFSET_L,
-                        STRING_SIZE * length, length, len(dims), (*dims, *NO_DIMS)[:5],
-                        "TString", ())  # fmt: skip
-            return ("TStreamerString", field.name, field.comment, TSTRING, STRING_SIZE, 0, 0,
-                    NO_DIMS, "TString", ())  # fmt: skip
-        if dims:
+        kept = _STRINGS.get(found.name)
+        if kept is None:
             return None
-        if found.name in ("string", "basic_string"):
-            return ("TStreamerSTLstring", field.name, field.comment, STL, STRING_SIZE, 0, 0,
-                    NO_DIMS, "string", (STL_STRING, STL_STRING))  # fmt: skip
-        return None
+        kind, stype, typename, extras = kept
+        if not dims:
+            return (kind, field.name, field.comment, stype, STRING_SIZE, 0, 0, NO_DIMS,
+                    typename, extras)  # fmt: skip
+        length = _product(dims)
+        return (kind, field.name, field.comment, stype + OFFSET_L, STRING_SIZE * length, length,
+                len(dims), (*dims, *NO_DIMS)[:5], typename, extras)  # fmt: skip
 
     def _string_pointer(
         self, owner: Declaration, field: Field, found: Spelled
@@ -767,7 +771,7 @@ class Catalogue:
             return basic[0] + (OFFSET_P if content.stars else 0)
         if content.stars:
             if content.name not in STL_KINDS and content.name not in ("string", "TString"):
-                self._require(content.name)
+                self._require(_unqualified(content.name))
             return OBJECT_P
         if content.name not in STL_KINDS and content.name not in ("string", "TString"):
             name = class_name(content)

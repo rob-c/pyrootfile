@@ -88,7 +88,7 @@ def read_tref(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
 
     def read(buf: Buffer) -> dict[str, Any]:
         unique, bits = buf.tobject()
-        process = buf.string() if bits & HAS_UUID else buf.u16()
+        process = buf.string() if bits & HAS_UUID else buf.process()
         return {"TObject": {"fUniqueID": unique, "fBits": bits}, "fPID": process}
 
     return read
@@ -103,7 +103,7 @@ def read_trefarray(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
         unique, bits = buf.tobject()
         name = buf.string()
         count, lower = buf.i32(), buf.i32()
-        process = buf.u16()
+        process = buf.process()
         uids = [buf.u32() for _ in range(count)]
         buf.resume(end)
         row = {"TObject": {"fUniqueID": unique, "fBits": bits}, "fName": name}
@@ -156,8 +156,9 @@ def read_mixture(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
 #: Classes read here even when the file describes them: ``TObject::Streamer`` writes, for an
 #: object a ``TRef`` may point at, two bytes its description does not mention,
 #: ``TRefArray::Streamer`` writes its identifiers by hand, not as the ``fUIDs[fSize]`` its
-#: description says, and a material's members are written in an order of their own.
-STREAMS_ITSELF = frozenset({"TObject", "TRefArray", "TMaterial", "TMixture"})
+#: description says, ``TRef::Streamer`` writes its ``TObject`` bare and then the process, where
+#: its description names the base alone, and a material's members have an order of their own.
+STREAMS_ITSELF = frozenset({"TObject", "TRef", "TRefArray", "TMaterial", "TMixture"})
 
 #: The classes this module reads, against how each is read.
 KNOWN: dict[str, Callable[[Any], Callable[[Buffer], Any]]] = {

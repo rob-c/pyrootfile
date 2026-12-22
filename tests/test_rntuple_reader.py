@@ -11,12 +11,14 @@ from __future__ import annotations
 import pathlib
 import sys
 import zlib
+from typing import Any
 
 import numpy as np
 import pytest
 
 from pyrootfile import rntuple as pyrntuple
 from pyrootfile.rntuple import compress, convert, errors
+from pyrootfile.rntuple.ahead import Ahead
 from pyrootfile.rntuple.buffer import Buffer
 from pyrootfile.rntuple.jagged import Jagged
 
@@ -67,6 +69,97 @@ def test_anything_else_is_refused_in_full_sentences() -> None:
         pyrntuple.open(b"not a ROOT file at all" * 5)
     with pytest.raises(errors.FormatError, match="truncated"):
         pyrntuple.open(pathlib.Path(STAFF).read_bytes()[:100])
+
+
+class Distant:
+    """A file that counts what is asked of it, and can be asked for several places at once."""
+
+    def __init__(self, source: Any) -> None:
+        self.source, self.single, self.together = source, 0, []
+
+    def read(self, offset: int, size: int) -> bytes:
+        self.single += 1
+        return self.source.read(offset, size)
+
+    def vector(self) -> Any:
+        return self._several
+
+    def _several(self, places: list[tuple[int, int]]) -> list[bytes]:
+        self.together.append(len(places))
+        return [self.source.read(offset, size) for offset, size in places]
+
+
+def _many_pages() -> tuple[Any, Any]:
+    """The staff file through a :class:`Distant`, and a column's page list that says eight
+    pages of a hundred bytes lie one after another in it."""
+    ntuple = pyrntuple.open(STAFF)
+    store = ntuple._store
+    distant = Distant(store.source)
+    pages = store.clusters(0)[0].columns[0]
+    pages.sizes, pages.checked = [100] * 8, [False] * 8
+    pages.offsets = [64 + 100 * at for at in range(8)]
+    return distant, pages
+
+
+def test_a_column_read_in_order_has_its_next_pages_brought_together() -> None:
+    """The first page is asked for alone, and the ones after the second come with it."""
+    distant, pages = _many_pages()
+    ahead = Ahead(distant, 0)
+    found = [ahead.page(0, pages, at) for at in range(8)]
+    assert found == [distant.source.read(64 + 100 * at, 100) for at in range(8)]
+    assert (distant.single, distant.together) == (1, [7])
+
+
+def test_a_jump_costs_a_page_and_what_was_brought_for_the_walk_is_let_go() -> None:
+    distant, pages = _many_pages()
+    ahead = Ahead(distant, 0)
+    for at in (0, 1, 2, 7, 3):  # all but the first had come together
+        ahead.page(0, pages, at)
+    assert (distant.single, distant.together) == (1, [7])
+    ahead.page(0, pages, 1)  # taken once, and not kept
+    assert (distant.single, distant.together) == (2, [7])
+    assert not ahead._walks[0].held
+
+
+def test_what_is_brought_ahead_stops_at_the_room_there_is_and_at_a_split_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page ROOT split across keys is not in one place, so it is read by itself."""
+    monkeypatch.setattr("pyrootfile.rntuple.ahead.FIRST", 250)
+    distant, pages = _many_pages()
+    ahead = Ahead(distant, 0)
+    for at in range(8):
+        ahead.page(0, pages, at)
+    assert distant.together == [2, 5]
+    pages.sizes[3] = 900
+    assert Ahead(distant, 500)._run(pages, 1, 1 << 20) == [(164, 100), (264, 100)]
+    assert Ahead(distant, 500)._run(pages, 3, 1 << 20) == []
+
+
+def test_a_file_that_cannot_be_asked_for_several_places_is_read_a_page_at_a_time() -> None:
+    distant, pages = _many_pages()
+    near = Distant(distant.source)
+    near.vector = lambda: None  # type: ignore[method-assign]
+    for source in (distant.source, near):
+        ahead = Ahead(source, 0)
+        assert [len(ahead.page(0, pages, at)) for at in range(8)] == [100] * 8
+    assert near.single == 8
+
+
+def test_pages_that_do_not_come_together_are_read_one_by_one() -> None:
+    """A server that goes away, or a file that ends too soon, is for the page's own read to
+    report: only the page wanted can say whether anything is wrong with it."""
+    distant, pages = _many_pages()
+
+    def gone(places: list[tuple[int, int]]) -> list[bytes]:
+        raise ConnectionError("the server went away")
+
+    for answer in (gone, lambda places: [b"short"] * len(places)):
+        distant.single = 0
+        distant.vector = lambda answer=answer: answer
+        ahead = Ahead(distant, 0)
+        assert [len(ahead.page(0, pages, at)) for at in range(8)] == [100] * 8
+        assert distant.single == 8
 
 
 def test_the_buffer_names_where_a_record_ends() -> None:

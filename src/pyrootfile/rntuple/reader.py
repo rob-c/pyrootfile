@@ -29,6 +29,7 @@ from typing import Any as Any
 import numpy as np
 
 from . import errors as errors
+from .ahead import Ahead as Ahead
 from .checksum import checksum as checksum
 from .checksum import verifying as verifying
 from .columns import decode as decode
@@ -115,7 +116,7 @@ class Store:
     the last few decoded pages are kept.
     """
 
-    __slots__ = ("source", "schema", "anchor", "groups", "_lists", "_pages", "tagged")
+    __slots__ = ("source", "schema", "anchor", "groups", "_ahead", "_lists", "_pages", "tagged")
 
     def __init__(
         self, source: SourceLike, schema: Schema, anchor: Anchor, groups: list[Group]
@@ -125,6 +126,7 @@ class Store:
         self.anchor = anchor
         self.groups = groups
         self.tagged = False
+        self._ahead = Ahead(source, anchor.max_key)
         self._lists: dict[int, list[Cluster]] = {}
         self._pages: OrderedDict[tuple[int, int, int], np.ndarray[Any, Any]] = OrderedDict()
 
@@ -219,10 +221,10 @@ class Store:
 
     def _decode(self, column: Column, pages: Pages, index: int) -> np.ndarray[Any, Any]:
         size, count = pages.sizes[index], pages.counts[index]
-        extra = 8 if pages.checked[index] else 0
-        raw = read_blob(self.source, pages.offsets[index], size + extra, self.anchor.max_key)
+        raw = self._ahead.page(column.id, pages, index)
         body = raw[:size]
-        if extra and verifying() and checksum(body) != int.from_bytes(raw[size:], "little"):
+        sealed = pages.checked[index] and verifying()
+        if sealed and checksum(body) != int.from_bytes(raw[size:], "little"):
             raise errors.FormatError(
                 f"a page of RNTuple column {column.id} does not match the checksum "
                 f"stored with it, so the file is damaged there"

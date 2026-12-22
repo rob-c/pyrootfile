@@ -36,3 +36,15 @@ def test_a_pointer_element_keeps_the_collection_kind_and_describes_its_pointee(
     holder = Declaration("Holder", 1, True, (), (field,), False)
     info = Catalogue({"Holder": holder}).info("Holder")
     assert info[2][0][9] == (1, code)
+
+
+def test_an_array_of_strings_is_one_string_s_element_with_the_array_on_it() -> None:
+    """As ROOT 6.40.04 describes ``TString t[3]`` and ``std::string s[2]``, whose type in
+    memory it prints as 320 and whose room as 48 bytes."""
+    fields = (Field("t", "TString", "", (3,)), Field("s", "std::string", "", (2,)))
+    holder = Declaration("Holder", 1, True, (), fields, True)
+    _version, _sum, (many, two) = Catalogue({"Holder": holder}).info("Holder")
+    assert many == ("TStreamerString", "t", "", 85, 72, 3, 1, (3, 0, 0, 0, 0), "TString", ())
+    assert two == (
+        "TStreamerSTLstring", "s", "", 320, 48, 2, 1, (2, 0, 0, 0, 0), "string", (365, 365),
+    )  # fmt: skip

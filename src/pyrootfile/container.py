@@ -57,6 +57,12 @@ class LocalSource:
         if self.owned:
             self.handle.close()
 
+    def __del__(self) -> None:
+        """Close an owned file handle if the caller dropped this source without closing it."""
+        handle = getattr(self, "handle", None)
+        if getattr(self, "owned", False) and handle is not None:
+            handle.close()
+
 
 class Key:
     """The ``TKey`` header in front of every record in a ROOT file."""
@@ -252,5 +258,10 @@ def open_file(target: str | pathlib.Path | IO[bytes]) -> ROOTFile:
     """Open a local ``.root`` file path or seekable binary stream."""
     if isinstance(target, (str, pathlib.Path)):
         path = pathlib.Path(target)
-        return ROOTFile(LocalSource(path.open("rb"), str(path), owned=True))
+        handle = path.open("rb")
+        try:
+            return ROOTFile(LocalSource(handle, str(path), owned=True))
+        except BaseException:
+            handle.close()
+            raise
     return ROOTFile(LocalSource(target, str(getattr(target, "name", "<stream>")), owned=False))

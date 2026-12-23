@@ -310,6 +310,9 @@ class RSealedPage:
     def GetBufferSize(self) -> int:
         return self._buffer_size
 
+    def SetBufferSize(self, buffer_size: Any) -> None:
+        self._buffer_size = int(buffer_size)
+
     def GetDataSize(self) -> int:
         if self._has_checksum and self._buffer_size >= self.kNBytesPageChecksum:
             return self._buffer_size - self.kNBytesPageChecksum
@@ -623,7 +626,8 @@ def sealed_page(ntuple: Any, column_id: int, local_index: Any) -> tuple[bytes, i
     """Read one raw sealed page as ``(bytes, count, checksummed)``."""
     store = ntuple._store
     cid = int(local_index.GetClusterId())
-    at = int(local_index.GetClusterIndex())
+    getter = getattr(local_index, "GetIndexInCluster", None) or local_index.GetClusterIndex
+    at = int(getter())
     cluster = _all_clusters(store)[cid]
     pages = cluster.columns[int(column_id)]
     for page_no in range(len(pages.offsets)):

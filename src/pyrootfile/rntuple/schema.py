@@ -368,18 +368,31 @@ def _pages(cursor: Cursor) -> Pages:
     return pages
 
 
-def write_description(out: Builder, schema: Schema | None,
-                      extra: list[tuple[int, int, str, bytes]] | None = None) -> None:
-    """The four lists of a schema description - all of ``schema``, or nothing."""
-    if schema is None:
+def write_description(
+    out: Builder,
+    schema: Schema | None,
+    extra: list[tuple[int, int, str, bytes]] | None = None,
+    *,
+    fields: list[Field] | None = None,
+    columns: list[Column] | None = None,
+    aliases: list[tuple[int, int]] | None = None,
+) -> None:
+    """The four lists of a schema description - all of ``schema``, or an explicit slice."""
+    if schema is None and fields is None and columns is None and aliases is None:
         for _ in range(3):
             out.empty_list()
         _write_each(out, extra or [], _write_type_info)
         return
-    _write_each(out, schema.fields, _write_field)
-    _write_each(out, schema.columns, _write_column)
-    _write_each(out, schema.aliases, _write_alias)
-    _write_each(out, schema.extra_type_info, _write_type_info)
+    _write_each(out, schema.fields if fields is None and schema is not None else (fields or []),
+                _write_field)
+    _write_each(out, schema.columns if columns is None and schema is not None else (columns or []),
+                _write_column)
+    _write_each(out, schema.aliases if aliases is None and schema is not None else (aliases or []),
+                _write_alias)
+    type_info = (
+        extra if extra is not None else (schema.extra_type_info if schema is not None else [])
+    )
+    _write_each(out, type_info, _write_type_info)
 
 
 def _write_type_info(out: Builder, entry: tuple[int, int, str, bytes]) -> None:
@@ -403,6 +416,8 @@ def _write_each(out: Builder, items: list[Any], write: Any) -> None:
 def _write_column(out: Builder, column: Column) -> None:
     record = out.record()
     out.pack("HHIHH", column.type, column.bits, column.field, column.flags, column.rep)
+    if column.flags & DEFERRED:
+        out.pack("q", column.first)
     if column.flags & RANGED:
         out.pack("dd", column.low, column.high)
     out.close(record)

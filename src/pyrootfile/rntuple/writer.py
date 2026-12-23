@@ -240,7 +240,12 @@ CARDINALITY = "ROOT::RNTupleCardinality<"
 #: How a ``std::bitset<N>`` field is declared, its width between the angle brackets.
 BITSETS = "std::bitset<"
 #: The column type ROOT stores each kind of low-precision float in.
-LOW_PRECISION = {"half": "Real16", "truncated": "Real32Trunc", "quantized": "Real32Quant"}
+LOW_PRECISION = {
+    "half": "Real16",
+    "single": "Real32",
+    "truncated": "Real32Trunc",
+    "quantized": "Real32Quant",
+}
 #: How few and how many bits each of the bit-packed low-precision columns may keep.
 TRUNCATED_BITS = (10, 31)
 QUANTIZED_BITS = (1, 32)
@@ -369,7 +374,7 @@ def _vector(dtype: np.dtype[Any], depth: int, base: str | None = None) -> str:
 class _Out:
     """One column being written: its description, and the values gathered."""
 
-    __slots__ = ("column", "kind", "pieces", "count", "first", "pages")
+    __slots__ = ("column", "kind", "pieces", "count", "first", "pages", "sealed")
 
     def __init__(self, column: Column) -> None:
         self.column = column
@@ -381,6 +386,8 @@ class _Out:
         self.first = 0
         #: For each cluster written, where its pages went.
         self.pages: list[tuple[int, list[tuple[int, int, int]]]] = []
+        #: Pages already sealed in the open cluster by ``commit_columns``.
+        self.sealed: list[tuple[int, bytes]] = []
 
     def add(self, values: np.ndarray[Any, Any]) -> None:
         self.pieces.append(values)
@@ -805,6 +812,8 @@ def _bit_row(name: str, value: Any, size: int) -> Any:
     handed = getattr(value, "to_ulong", None)
     if handed is not None:
         return _bit_row(name, int(handed()), size)
+    if isinstance(value, str) and value and all(ch in "01" for ch in value):
+        return _bit_row(name, int(value, 2), size)
     if isinstance(value, (int, np.integer)):
         if value >> size:
             raise ValueError(
@@ -1204,6 +1213,11 @@ class LowPrecisionSpec:
         return cls(dtype, "half")
 
     @classmethod
+    def single(cls, dtype: Any = np.float64) -> LowPrecisionSpec:
+        """``SetDouble32()``: a double kept as a 32-bit float on disk."""
+        return cls(dtype, "single")
+
+    @classmethod
     def truncated(cls, bits: int, dtype: Any = np.float32) -> LowPrecisionSpec:
         """``SetTruncated(bits)``: the value's top ``bits``, every one below dropped."""
         return cls(dtype, "truncated", int(bits))
@@ -1323,6 +1337,7 @@ class WritableRNTuple:
         page_checksums: bool = True,
         merge_pages: bool = False,
         allow_empty: bool = False,
+        representatives: Mapping[str, list[list[str]]] | None = None,
     ) -> None:
         _check_setup(name, fields, cluster_size, page_size, allow_empty)
         if merge_pages and not page_checksums:
@@ -1339,12 +1354,20 @@ class WritableRNTuple:
         #: Footer metadata can include classes first encountered while filling.
         self.extra_type_info: list[tuple[int, int, str, bytes]] = []
         self._writers: dict[str, _Writer] = {}
+        self._reps: dict[str, list[list[_Out]]] = {}
+        self._primaries: dict[str, int] = {}
         for field, spec in fields.items():
             _check_name(field, "field")
-            self._writers[field] = self._declare(field, spec)
+            writer = self._declare(field, spec)
+            self._writers[field] = writer
+            if representatives and field in representatives:
+                self._configure_reps(field, writer, representatives[field])
         self._schema.link()
+        self._header_counts: tuple[int, int, int] | None = None
         self._entries = 0
         self._clusters: list[tuple[int, int]] = []
+        self._groups: list[tuple[int, int]] = []
+        self._group_start = 0
         self._gathered = 0
         self._bytes = 0
         #: The attribute sets linked to this RNTuple. One that is itself an attribute set
@@ -1352,6 +1375,68 @@ class WritableRNTuple:
         self._attributes: list[WritableRNTuple] = []
         self._listed = True
         self._anchored: Link | None = None
+
+    def _configure_reps(self, name: str, writer: _Writer, groups: list[list[str]]) -> None:
+        """Replace/add column representations for top-level field ``name``."""
+        if not groups or len(groups[0]) != len(writer.outs):
+            return
+        field_ids = [out.column.field for out in writer.outs]
+        for out, kind_name in zip(writer.outs, groups[0], strict=True):
+            code = _BY_NAME[kind_name]
+            out.column.type = code.code
+            out.column.bits = 1 if kind_name == "Bit" else 8 * code.dtype.itemsize
+            out.kind = code
+        rep_groups: list[list[_Out]] = [list(writer.outs)]
+        for rep_idx, group in enumerate(groups[1:], start=1):
+            extra: list[_Out] = []
+            for fid, kind_name in zip(field_ids, group, strict=True):
+                code = _BY_NAME[kind_name]
+                col = Column(
+                    len(self._schema.columns),
+                    code.code,
+                    1 if kind_name == "Bit" else 8 * code.dtype.itemsize,
+                    fid,
+                    rep=rep_idx,
+                )
+                self._schema.columns.append(col)
+                extra.append(_Out(col))
+            rep_groups.append(extra)
+        self._reps[name] = rep_groups
+        self._primaries[name] = 0
+
+    def declare_metadata(self, meta: Mapping[str, tuple[str, str]]) -> None:
+        """Record per-field type aliases and descriptions on the schema."""
+        tops = {field.name: field for field in self._schema.tops()}
+        for name, (alias, description) in meta.items():
+            field = tops.get(name)
+            if field is not None:
+                field.alias = str(alias)
+                field.description = str(description)
+
+    def add_fields(self, fields: Mapping[str, Any]) -> None:
+        """Late model extension: add fields whose columns begin at the current entry count."""
+        from .schema import DEFERRED
+
+        self._require_open()
+        if self._header_counts is None:
+            self._header_counts = (
+                len(self._schema.fields),
+                len(self._schema.columns),
+                len(self._schema.aliases),
+            )
+        prior_cols = len(self._schema.columns)
+        n_clusters = len(self._clusters)
+        for field_name, spec in fields.items():
+            _check_name(field_name, "field")
+            writer = self._declare(field_name, spec)
+            self._writers[field_name] = writer
+            for out in writer.outs:
+                if out.column.id >= prior_cols:
+                    out.column.flags |= DEFERRED
+                    out.column.first = self._entries
+                    out.first = self._entries
+                    out.pages = [(-1, []) for _ in range(n_clusters)]
+        self._schema.link()
 
     def __repr__(self) -> str:
         return (
@@ -1680,14 +1765,56 @@ class WritableRNTuple:
         else:
             self.extend({name: [value] for name, value in values.items()})
 
-    def commit_cluster(self) -> None:
+    def commit_columns(self) -> None:
+        """Seal buffered values of every open column into pages without ending the cluster."""
+        self._require_open()
+        for out in self._active_outs():
+            if out.count:
+                values = out.take()
+                if out.kind.index:
+                    values = np.cumsum(values, dtype=np.int64)
+                out.sealed.extend(self._pages(out, values))
+
+    def commit_cluster(self, group: bool = False) -> None:
         """End the cluster here, as ROOT's ``CommitCluster`` does: the entries added since the
         last one are written now, and the next entry starts a cluster of its own. Nothing is
-        written when nothing was added."""
+        written when nothing was added. When ``group`` is true, close the current cluster group."""
         self._require_open()
         self._flush()
+        if group:
+            self.commit_group()
 
-    def extend(self, rows: Mapping[str, Any] | Iterable[Mapping[str, Any]]) -> None:
+    def commit_group(self) -> None:
+        """Close the open cluster group, if any clusters were committed since the last one."""
+        self._require_open()
+        if self._gathered:
+            self._flush()
+        if len(self._clusters) > self._group_start:
+            self._groups.append((self._group_start, len(self._clusters)))
+            self._group_start = len(self._clusters)
+
+    def commit_sealed(self, column_id: int, raw: bytes, count: int, checksummed: bool) -> None:
+        """Stage a pre-sealed page for ``column_id`` to be written on the next cluster commit."""
+        self._require_open()
+        cid = int(column_id)
+        for out in self._outs():
+            if out.column.id == cid:
+                out.sealed.append((int(count), bytes(raw), 8 if checksummed else 0))
+                return
+        raise KeyError(f"RNTuple {self.name!r} has no physical column {cid}")
+
+    def commit_sealed_cluster(self, n_entries: int) -> None:
+        """Commit one cluster made of staged pre-sealed pages."""
+        self._require_open()
+        self._entries += int(n_entries)
+        self._gathered += int(n_entries)
+        self._flush(sealed_only=True)
+
+    def extend(
+        self,
+        rows: Mapping[str, Any] | Iterable[Mapping[str, Any]],
+        primaries: Mapping[str, int] | None = None,
+    ) -> None:
         """Add many entries: a batch of values for each field, or entry after entry.
 
             >>> ntuple.extend({"n": counts, "pt": pts})          # doctest: +SKIP
@@ -1700,6 +1827,11 @@ class WritableRNTuple:
         whole, and nothing of it is kept.
         """
         self._require_open()
+        if primaries:
+            for field_name, rep_idx in primaries.items():
+                if field_name in self._reps:
+                    self._primaries[field_name] = int(rep_idx)
+                    self._writers[field_name].outs = self._reps[field_name][int(rep_idx)]
         if not isinstance(rows, Mapping):
             batch = list(rows)
             rows = self._columns_of(batch)
@@ -1760,30 +1892,76 @@ class WritableRNTuple:
                 f"are {', '.join(self._writers)}, and every entry needs all of them"
             )
 
-    def _outs(self) -> list[_Out]:
+    def _active_outs(self) -> list[_Out]:
         return [out for writer in self._writers.values() for out in writer.outs]
 
-    def _flush(self) -> None:
+    def _outs(self) -> list[_Out]:
+        """Every column's ``_Out`` in schema column-id order (including alternate reps)."""
+        by_id: dict[int, _Out] = {}
+        for writer in self._writers.values():
+            for out in writer.outs:
+                by_id[out.column.id] = out
+        for groups in self._reps.values():
+            for group in groups:
+                for out in group:
+                    by_id[out.column.id] = out
+        return [by_id[i] for i in sorted(by_id)]
+
+    def _flush(self, sealed_only: bool = False) -> None:
         """Write the cluster gathered: every column's pages, then note where they went.
 
         The pages of a cluster go into the file together, column after column, in one
         blob - as ROOT's buffered page sink commits a cluster - so that a column's pages
         lie end to end and a reader asks for them in one range.
         """
-        if not self._gathered:
+        if not self._gathered and not sealed_only:
             return
-        sealed = []
+        active = {out.column.id for out in self._active_outs()}
+        sealed: list[tuple[_Out, int, list[tuple[int, bytes, int]]]] = []
+        suppressed: list[_Out] = []
+        totals: dict[int, int] = {}
         for out in self._outs():
-            values = out.take()
-            if out.kind.index:
-                values = np.cumsum(values, dtype=np.int64)
-            sealed.append((out, out.first, self._pages(out, values)))
-            out.first += len(values)
-        places = iter(self._cluster_blob([page for *_, pages in sealed for _, page in pages]))
+            if not sealed_only and out.column.id not in active:
+                out.take()
+                out.sealed.clear()
+                suppressed.append(out)
+                continue
+            pages = [
+                (item[0], item[1], item[2] if len(item) == 3 else self._checksum_bytes)
+                for item in out.sealed
+            ]
+            out.sealed.clear()
+            if not sealed_only and (out.count or not pages):
+                values = out.take()
+                if out.kind.index:
+                    values = np.cumsum(values, dtype=np.int64)
+                if len(values) or not pages:
+                    pages.extend(
+                        (cnt, raw, self._checksum_bytes)
+                        for cnt, raw in self._pages(out, values)
+                    )
+            total = sum(count for count, _, _ in pages)
+            totals[out.column.id] = total
+            sealed.append((out, out.first, pages))
+            out.first += total
+        if suppressed:
+            for field_name, groups in self._reps.items():
+                live = self._writers[field_name].outs
+                for group in groups:
+                    if group is live:
+                        continue
+                    for idx, out in enumerate(group):
+                        if idx < len(live):
+                            out.first += totals.get(live[idx].column.id, 0)
+        places = iter(
+            self._cluster_blob([page for *_, pages in sealed for _, page, _ in pages])
+        )
         for out, first, pages in sealed:
-            where = [(count, len(page) - self._checksum_bytes, next(places))
-                     for count, page in pages]
+            where = [(count, len(page) - cksum, next(places))
+                     for count, page, cksum in pages]
             out.pages.append((first, where))
+        for out in suppressed:
+            out.pages.append((-1, []))
         self._clusters.append((self._entries - self._gathered, self._gathered))
         self._gathered, self._bytes = 0, 0
 
@@ -1844,7 +2022,17 @@ class WritableRNTuple:
         header.pack("Q", 0)  # feature flags: nothing an older reader would misread
         for text in (self.name, self._schema.description, self._schema.writer):
             header.string(text)
-        write_description(header, self._schema)
+        if self._header_counts is None:
+            write_description(header, self._schema)
+        else:
+            hf, hc, ha = self._header_counts
+            write_description(
+                header,
+                self._schema,
+                fields=self._schema.fields[:hf],
+                columns=self._schema.columns[:hc],
+                aliases=self._schema.aliases[:ha],
+            )
         header_link, whole = self._envelope(HEADER, bytes(header.data))
         header_sum = int.from_bytes(whole[-8:], "little")
         footer = self._footer(header_sum, [made._linked() for made in self._attributes])
@@ -1865,30 +2053,48 @@ class WritableRNTuple:
         out = Builder()
         out.pack("QQ", 0, header_sum)
         extension = out.record()
-        write_description(out, None, self.extra_type_info)
+        if self._header_counts is None:
+            write_description(out, None, self.extra_type_info)
+        else:
+            hf, hc, ha = self._header_counts
+            write_description(
+                out,
+                None,
+                self.extra_type_info,
+                fields=self._schema.fields[hf:],
+                columns=self._schema.columns[hc:],
+                aliases=self._schema.aliases[ha:],
+            )
         out.close(extension)
-        groups = out.list(1 if self._clusters else 0)
-        if self._clusters:
+        all_groups = list(self._groups)
+        if len(self._clusters) > self._group_start:
+            all_groups.append((self._group_start, len(self._clusters)))
+        groups = out.list(len(all_groups))
+        for start, stop in all_groups:
+            span_clusters = self._clusters[start:stop]
+            first_entry = span_clusters[0][0]
+            span_entries = sum(entries for _, entries in span_clusters)
             record = out.record()
-            out.pack("QQI", 0, self._entries, len(self._clusters))
-            out.link(self._page_list(header_sum))
+            out.pack("QQI", first_entry, span_entries, len(span_clusters))
+            out.link(self._page_list(header_sum, start, stop))
             out.close(record)
         out.close(groups)
         write_attribute_sets(out, attributes)
         return bytes(out.data)
 
-    def _page_list(self, header_sum: int) -> Link:
+    def _page_list(self, header_sum: int, start: int = 0, stop: int | None = None) -> Link:
+        end = len(self._clusters) if stop is None else stop
         out = Builder()
         out.pack("Q", header_sum)
-        summaries = out.list(len(self._clusters))
-        for first, entries in self._clusters:
+        summaries = out.list(end - start)
+        for first, entries in self._clusters[start:end]:
             record = out.record()
             out.pack("QQ", first, entries)
             out.close(record)
         out.close(summaries)
         outs = self._outs()
-        top = out.list(len(self._clusters))
-        for index in range(len(self._clusters)):
+        top = out.list(end - start)
+        for index in range(start, end):
             columns = out.list(len(outs))
             for column in outs:
                 self._column_pages(out, *column.pages[index])
@@ -1902,7 +2108,10 @@ class WritableRNTuple:
         for count, size, offset in pages:
             out.pack("i", -count if self._checksum_bytes else count)
             out.locator(size, offset)
-        out.pack("qI", first, self._file._codes)
+        if first < 0:
+            out.pack("q", first)
+        else:
+            out.pack("qI", first, self._file._codes)
         out.close(mark)
 
 

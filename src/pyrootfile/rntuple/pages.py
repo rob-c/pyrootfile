@@ -200,6 +200,18 @@ class RPageRef:
         if self._pool is not None and self._entry is not None:
             self._pool._release(self._entry)
 
+    def _destruct(self) -> None:
+        """``RPageRef``'s destructor: the reference goes out of scope and gives its page back.
+
+        ROOT's ``RPageRef`` releases the page it holds in ``~RPageRef``, and the collector of a
+        translated ``.cxx`` reaching a scope's end calls ``_destruct`` - the name every C++
+        destructor is spelled by here - so this is where an ``RPageRef`` a test declares as a
+        local is released. ``Release`` is idempotent, so a reference a caller released by hand
+        and then let go of releases one reference and not two, and ``ntuple_pages.cxx``'s
+        ``auto pageRef = pool.GetPage(...)`` frees its page at the end of its test body.
+        """
+        self.Release()
+
     def __enter__(self) -> RPageRef:
         return self
 

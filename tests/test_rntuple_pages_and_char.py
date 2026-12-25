@@ -113,3 +113,24 @@ def test_page_pool_and_cluster_loading() -> None:
 
     raw, count, _checked = sealed_page(nt, 0, _Idx())
     assert count > 0 and len(raw) > 0
+
+
+def test_a_page_reference_releases_its_page_when_a_scope_ends() -> None:
+    """A translated C++ local calls ``_destruct``; ROOT's ``~RPageRef`` gives the page back."""
+    alloc = RPageAllocatorHeap()
+    page = alloc.NewPage(2, 2)
+    page.GrowUnchecked(2)
+    page.SetWindow(0, RPage.RClusterInfo(1, 2))
+    pool = RPagePool(None)
+    key = RPagePool.RKey(1, float)
+    first = pool.RegisterPage(page, key)
+    second = pool.RegisterPage(page, key)
+    assert not pool.GetPage(key, 1).Get().IsNull()
+
+    first._destruct()
+    assert not pool.GetPage(key, 1).Get().IsNull(), "a page another reference holds stays"
+
+    second._destruct()
+    assert pool.GetPage(key, 1).Get().IsNull(), "the last reference out frees the page"
+    second._destruct()
+    assert pool.GetPage(key, 1).Get().IsNull(), "a destructor runs once, so nothing is freed twice"

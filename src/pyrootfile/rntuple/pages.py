@@ -136,12 +136,20 @@ class RPage:
         return self.GetLocalRangeFirst() + self._n_elements - 1
 
     def Contains(self, index: Any) -> bool:
+        """Whether ``index`` falls in this page, said either from the column's start or from its
+        own cluster's.
+
+        ROOT has both overloads. ``Contains(RNTupleLocalIndex)`` asks the cluster by identity
+        first - a page of one cluster never holds an element of another - and then compares
+        against the page's window counted from where its cluster starts; the C++ spelling of the
+        second number is ``GetIndexInCluster()``.
+        """
         if self._n_elements <= 0:
             return False
-        if hasattr(index, "GetClusterId") and hasattr(index, "GetClusterIndex"):
+        if hasattr(index, "GetClusterId") and hasattr(index, "GetIndexInCluster"):
             if int(index.GetClusterId()) != self._cluster_info.GetId():
                 return False
-            local = int(index.GetClusterIndex())
+            local = int(index.GetIndexInCluster())
             return self.GetLocalRangeFirst() <= local <= self.GetLocalRangeLast()
         at = int(index)
         return self._range_first <= at <= self.GetGlobalRangeLast()
@@ -638,7 +646,7 @@ def sealed_page(ntuple: Any, column_id: int, local_index: Any) -> tuple[bytes, i
     """Read one raw sealed page as ``(bytes, count, checksummed)``."""
     store = ntuple._store
     cid = int(local_index.GetClusterId())
-    getter = getattr(local_index, "GetIndexInCluster", None) or local_index.GetClusterIndex
+    getter = local_index.GetIndexInCluster
     at = int(getter())
     cluster = _all_clusters(store)[cid]
     pages = cluster.columns[int(column_id)]

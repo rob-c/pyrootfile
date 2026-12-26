@@ -240,19 +240,23 @@ class RField:
     <Jagged 1000 rows of 2372 float32 values>
     """
 
-    __slots__ = ("name", "node", "_ntuple")
+    __slots__ = ("name", "node", "_store", "_num_entries")
 
     def __init__(self, name: str, node: Node, ntuple: RNTuple) -> None:
         self.name = name
         #: How this field's columns turn into values.
         self.node = node
-        self._ntuple = ntuple
+        #: What the field reads from, kept directly: a field holding its RNTuple would
+        #: make the two a reference cycle, and the tuple's source would then close only
+        #: when cyclic collection ran, after the handle's own finaliser had already run.
+        self._store = ntuple._store
+        self._num_entries = ntuple.num_entries
 
     def __repr__(self) -> str:
         return f"<RField {self.name!r} of {self.cxx_type or 'an untyped record'}>"
 
     def __len__(self) -> int:
-        return self._ntuple.num_entries
+        return self._num_entries
 
     @property
     def cxx_type(self) -> str:
@@ -280,11 +284,11 @@ class RField:
         Python value per entry. With tagged=True, each active variant returns
         its zero-based alternative index alongside its value.
         """
-        store = self._ntuple._store
+        store = self._store
         if tagged:
             store = copy.copy(store)
             store.tagged = True
-        start, stop = _bounds(self._ntuple.num_entries, entry_start, entry_stop)
+        start, stop = _bounds(self._num_entries, entry_start, entry_stop)
         pieces = []
         for cluster in store.covering(start, stop):
             low = max(start, cluster.first_entry) - cluster.first_entry
@@ -305,7 +309,7 @@ class RNTuple:
     ``ntuple["event.muons"]``, and reads as a column of its own.
     """
 
-    __slots__ = ("name", "num_entries", "fields", "unreadable", "_store")
+    __slots__ = ("name", "num_entries", "fields", "unreadable", "_store", "__weakref__")
 
     def __init__(self, name: str, store: Store) -> None:
         self.name = name

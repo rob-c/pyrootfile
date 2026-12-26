@@ -414,3 +414,15 @@ def test_lz4_damage_is_caught_by_its_own_rules(monkeypatch: pytest.MonkeyPatch) 
         compress._lz4(b"\xf0\xff", 40)  # a length that runs off the end
     with pytest.raises(errors.FormatError, match="gave 3 bytes where 8 were promised"):
         compress._lz4(b"\x30abc", 8)  # literals only, but not as many as promised
+
+
+def test_a_field_does_not_keep_its_ntuple_in_a_cycle() -> None:
+    """Dropping the tuple releases its source at once: the field holds what it reads directly."""
+    import weakref
+
+    ntuple = pyrntuple.open(STAFF)
+    field = ntuple["Age"]
+    ref = weakref.ref(ntuple)
+    del ntuple
+    assert ref() is None
+    assert len(field) == 3354
